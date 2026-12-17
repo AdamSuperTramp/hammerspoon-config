@@ -20,7 +20,7 @@ svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-linecap:round;st
 small,h2,p,footer,#summary{color:var(--soft);font-size:12px}
 nav small{display:block;margin:19px 9px 6px;font-weight:600}
 main{display:flex;flex-direction:column;min-width:0;min-height:0}
-header,footer,.row,.controls,label,.right{display:flex;align-items:center;gap:10px}
+header,footer,.row,label,.right{display:flex;align-items:center;gap:10px}
 header{padding:20px 24px 12px;justify-content:space-between}
 h1{font-size:22px;margin:0 0 6px;letter-spacing:-.5px}
 h2{margin:12px 2px 7px;font-size:13px}
@@ -32,7 +32,6 @@ article{padding:15px 0}
 b{font-size:14px;font-weight:600}
 .right{margin-left:auto}
 p{margin:6px 0 0;line-height:1.6}
-.controls{margin-top:11px;gap:10px 18px;flex-wrap:wrap}
 label{font-size:12px;gap:7px}
 select{padding:3px 5px}
 input[type=checkbox]{appearance:none;margin:0;border-radius:20px;width:32px;height:19px;background:var(--track);padding:2px;cursor:pointer}
@@ -55,19 +54,17 @@ header{min-height:78px;padding-top:16px}
 #list{min-height:0;overscroll-behavior:contain;position:relative}
 #list section{padding:0 15px;margin-bottom:12px}
 .tabs{display:flex;border-radius:8px;background:var(--line);padding:3px}
-.tabs button,.link,.bare,.jump,.info,.restore{background:none;border:none}
+.tabs button,.jump,.info,.restore{background:none;border:none}
 .tabs button{padding:4px 10px;font-size:12px}
 .tabs button[aria-pressed=true]{background:var(--card);box-shadow:0 1px 3px #0002}
 .line{display:flex;align-items:center;gap:14px;min-height:47px}
 .line+.line,.param{border-top:1px solid var(--line)}
 .jump{flex:1;min-width:0;display:flex;align-items:center;gap:12px;padding:10px 0;text-align:left;min-height:46px}
-.jump:hover,.link{color:light-dark(#0863c8,#83baff)}
+.jump:hover{color:light-dark(#0863c8,#83baff)}
 .jump svg{color:var(--soft);margin-left:2px}
 .jump b{font-weight:500}
 .trigger{margin-left:auto;color:var(--soft);font-size:12px}
 .tag{color:var(--soft);width:82px;flex-shrink:0;font-size:12px}
-.headings{color:var(--soft);font-size:12px;padding:0 15px}
-.headings .jump{min-height:31px;padding:0;cursor:default;color:inherit}
 .arrow{font-size:18px;color:var(--soft);width:10px}
 .line .arrow{cursor:pointer}
 .jump:focus-visible,.line:has(.jump:hover){background:var(--bg)}
@@ -108,7 +105,7 @@ dialog .right{justify-content:flex-end}
 #notice{position:fixed;bottom:16px;left:55%;transform:translateX(-50%);padding:8px 16px;background:var(--ink);color:var(--card);border-radius:10px;pointer-events:none;z-index:3}
 #refresh{white-space:nowrap}
 #list .line .state{min-width:55px}
-@media(max-width:790px){.tag,.headings{display:none}.line,.jump{gap:7px}header{flex-wrap:wrap}.tabs button{padding:4px 6px}.jump svg{display:none}.line .arrow{display:none}.jump b{font-size:13px}.line .state{font-size:11px}.right{gap:6px}}
+@media(max-width:790px){.tag{display:none}.line,.jump{gap:7px}header{flex-wrap:wrap}.tabs button{padding:4px 6px}.jump svg{display:none}.line .arrow{display:none}.jump b{font-size:13px}.line .state{font-size:11px}.right{gap:6px}}
 @media(prefers-reduced-motion:reduce){.flash{animation:none;outline:1px solid var(--blue)}}
 .mouseGrid{display:grid;grid-template-columns:auto repeat(3,minmax(0,1fr));gap:8px 12px;align-items:center;margin:14px 0;text-align:center}
 .mouseGrid select{width:100%;min-width:0;text-align:center}
@@ -116,6 +113,21 @@ dialog .right{justify-content:flex-end}
 #combo .row{margin:16px 0}
 .tag{width:92px}
 nav button.active,nav button.active:hover{color:white;background:var(--blue)}
+.quick h2{display:flex;align-items:center;gap:9px}
+.quick h2 svg{width:16px;height:16px;color:var(--soft)}
+.quick .line,.quick .jump{min-height:38px}
+.quick .jump{padding:6px 0}
+.quick .inactive .jump{color:var(--soft)}
+.quick h2 .state{margin-left:auto;font-weight:400}
+#list .health{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:26px}
+.health .row{min-height:40px;gap:6px}
+.health .row:nth-child(n+3){border-top:1px solid var(--line)}
+.health .jump{min-height:38px;padding:7px 0}
+.health .state{text-align:right}
+@media(max-width:760px){
+ #list .health{grid-template-columns:1fr}
+ .health .row:nth-child(2){border-top:1px solid var(--line)}
+}
 </style>
 <aside><strong>MacBook Air</strong>
 <input id="search" type="search" placeholder="搜索功能或快捷键" aria-label="搜索功能或快捷键">
@@ -169,7 +181,7 @@ function customize(k){
 $('#back').onclick=()=>combo.close()
 $('#use').onclick=()=>{
  v[binding]=[...Array.from(document.querySelectorAll('#mods input:checked'),x=>x.value),$('#letter').value].join('+')
- combo.close();render()
+ combo.close();updateSetting(binding)
 }
 function mouseTable(){
  const cells=buttons.map((b,i)=>'<span>'+b+'</span>'+Object.entries(gestures).map(([g,n])=>{
@@ -214,16 +226,16 @@ function features(){
   const ready=ok('就绪')
   const source=['USB-C','HDMI 1','HDMI 2','电视桌面'].map((n,i)=>[n,'⌃ '+(v.firstKey+i)])
   return [
-    [2,'ocr','框选取字','按 ⇧ ⌘ '+v.ocrKey+' 框选屏幕区域，识别文字并复制到剪贴板。',s.ocr?ok('已注册'):bad('未注册'),[['框选取字','⇧ ⌘ '+v.ocrKey]],['ocrKey','duration','sound']],
-    [3,'mouseFix','按键与滚轮','为中键和侧键分配操作，保留触控板手势。',s.mouse==='active'?ready:s.mouse==='original'?state('原版接管'):bad('未加载'),mouseMappings(),['mouseSpeed','mouseReverse','mouseHorizontal','mouseZoom']],
-    [3,'finderZoom','访达缩略图缩放','按住 '+(v.finderModifier==='ctrl'?'Control':'Option')+' 滚动鼠标滚轮，调整文件缩略图大小。',s.finder==='active'?ok('监听中'):s.finder==='idle'?state('等待访达前台'):bad('未加载'),[['调整图标大小',v.finderModifier==='ctrl'?'⌃ 滚轮':'⌥ 滚轮']],['finderModifier','finderStep','reverse']],
-    [4,'sources','输入源切换','用快捷键切换显示器输入源或返回电视桌面。',gate||ready,source,['firstKey']],
-    [4,'brightness','背光调节','按 ⌃ F1 降低显示器亮度，按 ⌃ F2 提高亮度。',display||ready,[['调暗','⌃ F1'],['调亮','⌃ F2']],['brightnessStep']],
-    [5,'volume','音量与静音','用键盘音量键和静音键控制显示器扬声器。',display||(!s.audio?state('其他音频输出'):ready),[['调整音量','音量 − / +'],['静音','静音键']]],
-    [5,'autoAudio','自动切换音频','连接显示器时，将声音从 Mac 内建扬声器切换到显示器。',s.cable?(!s.screen?state('等待外屏'):!s.usb?state('等待 USB'):ok('已加载')):bad('未加载')],
-    [6,'dockAnchor','固定 Dock','双屏使用时，让 Dock 留在 MacBook 内置屏幕上。',s.anchor==='active'?ok('运行中'):s.anchor==='idle'?state('等待适用布局'):bad('未加载')],
-    [6,'dockGap','窗口恢复','开盖后，自动修复 Dock 移动造成的窗口底部空隙。',s.gap==='active'?ok('跟踪中'):s.gap==='idle'?state('等待适用布局'):bad('未加载')],
-    [7,'speakerMode','自动熄屏与唤醒','合盖或拔线时让显示器熄屏，开盖或重新接线时尝试唤醒。',s.wake&&s.cable?ok('已加载'):bad('未加载')]
+    [2,'ocr','框选取字','框选屏幕区域，自动复制识别出的文字。',s.ocr?ok('已注册'):bad('未注册'),[['框选取字','⇧ ⌘ '+v.ocrKey]],['ocrKey','duration','sound']],
+    [3,'mouseFix','按键与滚轮','仅调整鼠标，保留触控板手势。',s.mouse==='active'?ready:s.mouse==='original'?state('原版接管'):bad('未加载'),mouseMappings(),['mouseSpeed','mouseReverse','mouseHorizontal','mouseZoom']],
+    [3,'finderZoom','访达缩略图缩放','在访达图标区按住 '+(v.finderModifier==='ctrl'?'Control':'Option')+' 滚动滚轮。',s.finder==='active'?ok('监听中'):s.finder==='idle'?state('等待访达前台'):bad('未加载'),[['调整访达图标大小',v.finderModifier==='ctrl'?'⌃ 滚轮':'⌥ 滚轮']],['finderModifier','finderStep','reverse']],
+    [4,'sources','输入源切换','切换视频输入或返回电视桌面。',gate||ready,source,['firstKey']],
+    [4,'brightness','背光调节','⌃ F1 调暗，⌃ F2 调亮。',display||ready,[['调暗','⌃ F1'],['调亮','⌃ F2']],['brightnessStep']],
+    [5,'volume','音量与静音','用键盘音量键控制显示器扬声器。',display||(!s.audio?state('其他音频输出'):ready),[['调整音量','音量 − / +'],['静音','静音键']]],
+    [5,'autoAudio','自动切换音频','连接显示器时，将内建扬声器输出切到显示器。',s.cable?(!s.screen?state('等待外屏'):!s.usb?state('等待 USB'):ok('已加载')):bad('未加载')],
+    [6,'dockAnchor','固定 Dock','双屏时将 Dock 留在内屏。',s.anchor==='active'?ok('运行中'):s.anchor==='idle'?state('等待适用布局'):bad('未加载')],
+    [6,'dockGap','窗口恢复','开盖后修复 Dock 移动留下的窗口底部空隙。',s.gap==='active'?ok('跟踪中'):s.gap==='idle'?state('等待适用布局'):bad('未加载')],
+    [7,'speakerMode','自动熄屏与唤醒','合盖或拔线熄屏，开盖或接线时尝试唤醒。',s.wake&&s.cable?ok('已加载'):bad('未加载')]
   ]
 }
 function runtime(){
@@ -236,17 +248,38 @@ function runtime(){
     ['显示器按键监听',s.tap?ok('正常'):bad('已停止')],
     ['系统安全输入',s.secure?state('可能拦截快捷键'):ok('未开启')],
     ['设备任务与 OCR',s.busy?state('执行中'):ok('空闲')]
-  ].map(([n,status])=>row(n,status)).join('')
+  ]
 }
-function row(n,tail){return `<article><div class="row"><span>${n}</span><div class="right">${tail}</div></div></article>`}
+function health(all){
+ const system=runtime().map(([name,status])=>({name,status}))
+ const rows=items=>items.map(f=>`<div class="row">${f.id?jump(f,f.name):`<span>${f.name}</span>`}${f.status}</div>`).join('')
+ const issue=f=>f.status.includes('state warn')
+ const block=(title,items)=>items.length?`<h2>${title}</h2><section class="health">${rows(items)}</section>`:''
+ return block('需要处理',[...system,...all].filter(issue))+
+   block('系统与连接',system.filter(f=>!issue(f)))+
+   block('功能状态',all.filter(f=>!issue(f)))
+}
+function shortcuts(all){
+ return names.slice(2,8).map((title,i)=>{
+   const group=all.filter(f=>f.g===i+2&&f.keys.length)
+   if(!group.length)return ''
+   const same=group.every(f=>f.badge===group[0].badge)
+   const rows=group.flatMap(f=>f.keys.map(([name,k])=>{
+     const flag=same||(v[f.id]&&!f.problem)?'':f.badge
+     const content=name+flag+`<span class="trigger">${key(k)}</span>`
+     return `<div class="line${v[f.id]?'':' inactive'}">${jump(f,content)}<span class="arrow" data-go="${f.id}">›</span></div>`
+   })).join('')
+   return `<div class="quick"><h2>${icon(i+2)}${title}${same?group[0].badge:''}</h2>${panel(rows)}</div>`
+ }).join('')
+}
 const key=text=>`<kbd>${text}</kbd>`
 
 const hints={
  ocr:['OCR 截图 识字 复制 文字提取','按 Esc 可取消框选。首次使用需允许 Hammerspoon 录制屏幕。'],
- mouseFix:['鼠标 自定义 按键 双击 长按 鼠标滚轮 横向 缩放','原版 Mac Mouse Fix 启用时自动让出控制。长按 250 毫秒，仅设置双击时等待 260 毫秒。全局缩放需要应用支持双指缩放。'],
+ mouseFix:['鼠标 中键 侧键 自定义 按键 双击 长按 鼠标滚轮 横向 缩放','原版 Mac Mouse Fix 启用时自动让出控制。长按 250 毫秒，仅设置双击时等待 260 毫秒。全局缩放需要应用支持双指缩放。'],
  finderZoom:['Finder 图片大小 鼠标 滚轮 图标大小','在访达按 ⌘ 1 切到图标视图，再选「显示」→「显示状态栏」。'],
- sources:['切屏 切源 HDMI Type-C USB-C','需连接显示器 USB。返回电视桌面还需 Mac 识别到外屏。'],
- brightness:['硬件背光 调亮 调暗 屏幕','需连接显示器 USB，并让 Mac 识别到外屏。'],
+ sources:['切屏 切源 显示器输入源 HDMI Type-C USB-C','需连接显示器 USB。返回电视桌面还需 Mac 识别到外屏。'],
+ brightness:['硬件背光 显示器亮度 调亮 调暗 屏幕','需连接显示器 USB，并让 Mac 识别到外屏。'],
  volume:['声音 喇叭','仅在声音输出到显示器时生效。使用耳机时，按键仍控制耳机。'],
  autoAudio:['自动选择显示器音频 耳机 输出','使用耳机时不切换。手动更改输出后，本次连接期间会保留你的选择。'],
  dockAnchor:['程序坞 固定位置','适用于内屏为主屏、外屏在上方且 Dock 位于底部的布局。'],
@@ -354,29 +387,44 @@ function render(keep=true){
    html=rows?panel(rows):empty(filter===2?'所有功能均已开启':'当前没有已开启的功能')
  }else if(page===1){
    summary='⌃ Control　⌥ Option　⇧ Shift　⌘ Command'
-   html=panel(all.flatMap(f=>f.keys.map(([name,k])=>`<div class="line">${jump(f,icon(f.g)+name+`<span class="trigger">${key(k)}</span>`)}${f.badge}<span class="arrow" data-go="${f.id}">›</span></div>`)).join(''))
+   html=shortcuts(all)
  }else if(settings()){
    title='功能设置'
    summary=''
    html=names.slice(2,8).map((name,i)=>`<div id="group-${i+2}" class="group" data-group="${i+2}"><h2>${name}</h2>${panel(all.filter(f=>f.g===i+2).map(detail).join(''))}</div>`).join('')
  }else if(page===8){
    summary='仅在打开窗口或手动刷新时读取本机状态'
-   html='<h2>系统与连接</h2>'+panel(runtime())+'<h2>功能状态</h2>'+panel(all.map(f=>`<div class="line">${jump(f,f.name)}${f.status}</div>`).join(''))
+   html=health(all)
  }else{
    summary='仅保存在这台 Mac 上'
    html='<h2>功能中心</h2>'+panel(control('startPage')+control('smooth'))+
-    '<h2>重置</h2>'+panel(`<article><div class="row"><b>恢复全部默认设置</b><button id="reset" ${nonDefault(Object.keys(v))?'':'disabled'}>全部恢复默认</button></div>
-    <p>包括所有功能开关、快捷键和通用偏好。保存前可以撤销。</p></article>`)
+    '<h2>重置</h2>'+panel(`<article><div class="row"><b>所有功能与偏好</b><button id="reset" ${nonDefault(Object.keys(v))?'':'disabled'}>全部恢复默认</button></div>
+    <p>保存前可撤销。</p></article>`)
  }
  $('h1').textContent=title
  $('#summary').textContent=summary
  mark(q?-1:page)
  list.innerHTML=html
+ updateFooter()
+ list.scrollTop=offset
+}
+function updateFooter(){
  const n=changes().length
  $('footer').hidden=!n
  $('#message').className=''
  $('#message').textContent=`已修改 ${n} 项设置`
- list.scrollTop=offset
+}
+// A detail edit affects just one feature. Filtered lists can change membership.
+function updateSetting(k){
+ if(!settings())return render()
+ const f=catalog().find(item=>item.all.includes(k))
+ const card=f&&$('#feature-'+f.id)
+ if(!card)return render()
+ hideTip()
+ card.outerHTML=detail(f)
+ updateFooter()
+ const field=$(`[data-key="${k}"],[data-button="${k}"]`)
+ field?.focus({preventScroll:true})
 }
 function navigate(i,id){
  hideTip()
@@ -483,7 +531,7 @@ document.addEventListener('click',e=>{
  if(d.restore){
    const f=catalog().find(f=>f.id===d.restore)
    for(const k of f.all)v[k]=model.defaults[k]
-   render()
+   updateSetting(f.id)
  }else if(target.id==='reset'){v={...model.defaults};render()}
  else{filter=[...$('.tabs').children].indexOf(target);render(false)}
 })
@@ -492,13 +540,12 @@ list.onchange=e=>{
  if(el.dataset.button){
    const id=el.dataset.button
    if(el.value==='custom'){el.value=v[id];customize(id)}
-   else{v[id]=el.value;render()}
+   else{v[id]=el.value;updateSetting(id)}
    return
  }
  if(!k)return
  v[k]=el.type==='checkbox'?el.checked:model.options[k][+el.value]
- render()
- $('[data-key="'+k+'"]')?.focus({preventScroll:true})
+ updateSetting(k)
 }
 list.onscroll=()=>{
  hideTip()
