@@ -52,6 +52,14 @@ local function adjust(hit, window, direction)
 end
 
 local root = debug.getinfo(1,"S").source:match("^@(.+)/modules/")
+local function wheelStep(hs, config, step, x, y)
+    local app = hs.application.frontmostApplication()
+    if not app or app:bundleID() ~= "com.apple.finder" then return false end
+    local window = hs.axuielement.applicationElement(app).AXFocusedWindow
+    if not window then return false end
+    return adjust(hs.axuielement.systemElementAtPosition(x, y), window,
+        step * ((config.finderStep or 12) / 12) * (config.reverse and -1 or 1))
+end
 local function start(hs, config)
     config = config or {}
     local function scaled(step)
@@ -82,11 +90,7 @@ local function start(hs, config)
     local tap
     if install then
         tap = install(function(step, x, y)
-            local app = apps.frontmostApplication()
-            if not app or app:bundleID() ~= "com.apple.finder" then return false end
-            local window = hs.axuielement.applicationElement(app).AXFocusedWindow
-            if not window then return false end
-            return adjust(hs.axuielement.systemElementAtPosition(x, y), window, scaled(step))
+            return wheelStep(hs, config, step, x, y)
         end, config.finderModifier == "alt")
     else
         tap = hs.eventtap.new({events.scrollWheel, events.gesture}, function(e)
@@ -112,4 +116,4 @@ local function start(hs, config)
         enabled = function() return tap:isEnabled() end,
     }
 end
-return {start=start, adjust=adjust, direction=direction}
+return {wheelStep=wheelStep, start=start, adjust=adjust, direction=direction}

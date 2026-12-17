@@ -28,6 +28,17 @@ assert(p.save(p.defaults) and stored==nil)
 local _,_,commands=assert(loadfile(root.."/modules/keys.lua"))(hs,5)
 assert(commands[hs.keycodes.map["5"]]=="source-usbc" and commands[hs.keycodes.map["8"]]=="home")
 assert(not commands[hs.keycodes.map["1"]])
+local mousePrefs=loadPrefs({})
+local mouse=mousePrefs.values
+mouse.mouseFix=true
+mouse.mouse3Double="ctrl+shift+left"
+mouse.mouseSpeed=2
+assert(mousePrefs.save(mouse) and loadPrefs({}).values.mouse3Double=="ctrl+shift+left")
+for _,bad in ipairs({"cmd+cmd+a","cmd+","cmd+ctrl","native","cmd+<html>",42}) do
+    mouse.mouse3Double=bad
+    assert(not mousePrefs.save(mouse))
+end
+assert(mousePrefs.save(mousePrefs.defaults))
 local zoom=dofile(root.."/modules/finder-zoom.lua")
 local scroll=hs.eventtap.event.newScrollEvent
 assert(zoom.direction(hs,scroll({0,1},{"alt"},"line"),"alt")==1)

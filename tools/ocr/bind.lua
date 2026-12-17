@@ -38,7 +38,7 @@ return function(hs, executable, config)
         if code == 0 and config.sound ~= false then pcall(playConfirmation) end
         timer = hs.timer.doAfter(code == 0 and (config.duration or 1.5) or 3, function() dismiss(0.12) end)
     end
-    return hs.hotkey.bind({"cmd","shift"}, (config.ocrKey or "A"):lower(), function()
+    local function capture()
         if task then return end
         dismiss(0)
         task = hs.task.new(executable, done, {})
@@ -46,5 +46,6 @@ return function(hs, executable, config)
             task = nil
             hs.alert.show("无法启动 OCR，请重新构建", 1.5)
         end
-    end), function() return task ~= nil end
+    end
+    return hs.hotkey.bind({"cmd","shift"}, (config.ocrKey or "A"):lower(), capture), function() return task ~= nil end, capture
 end

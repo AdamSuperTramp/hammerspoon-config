@@ -9,6 +9,7 @@ local function snapshot()
         tap=diag.tap, secure=diag.secureInput,
         busy=diag.busy or monitor.pending or (screenOCRBusy and screenOCRBusy()) or false,
         ocr=not not (screenOCRHotkey and screenOCRHotkey.enabled),
+        mouse=airMouse and airMouse.status() or "off",
         finder=finderZoom and (finderZoom.enabled() and "active" or "idle") or "off",
         anchor=anchor and (anchor.active and "active" or "idle") or "off",
         gap=gap and (gap.tracking and "active" or "idle") or "off",

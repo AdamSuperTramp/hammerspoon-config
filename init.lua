@@ -20,21 +20,28 @@ if config.profile then
     assert(loadfile(root .. "/profiles/" .. config.profile .. ".lua"))(root, config)
 end
 
-if config.profile == "macbook" and config.finderZoom ~= false then
-    finderZoom = dofile(root .. "/modules/finder-zoom.lua").start(hs, config)
-end
+local capture
 
 local executable = root .. "/.state/screen-ocr"
 if config.ocr ~= false and hs.fs.attributes(executable, "mode") == "file" then
-    local ok, key, busy = pcall(function()
+    local ok, key, busy, run = pcall(function()
         return dofile(root .. "/tools/ocr/bind.lua")(hs, executable, config)
     end)
-    if ok and key then screenOCRHotkey, screenOCRBusy = key, busy
+    if ok and key then screenOCRHotkey, screenOCRBusy, capture = key, busy, run
     else hs.alert.show("OCR 快捷键注册失败", 1.5) end
 end
 hammerspoonConfigRoot = root
 
 if prefs then
+    local zoom = dofile(root .. "/modules/finder-zoom.lua")
+    if config.mouseFix then
+        local ok, mouse = pcall(function()
+            return dofile(root .. "/modules/mouse.lua").start(hs, config, zoom, capture)
+        end)
+        if ok then airMouse, finderZoom = mouse, mouse.finder
+        else print("Mouse startup failed", mouse); hs.alert.show("鼠标模块未加载，请检查滚轮扩展") end
+    end
+    if not airMouse and config.finderZoom then finderZoom = zoom.start(hs,config) end
     function showAirCenter(resume)
         if not airCenter then
             airCenter = assert(loadfile(root .. "/modules/air-center.lua"))(root, prefs)

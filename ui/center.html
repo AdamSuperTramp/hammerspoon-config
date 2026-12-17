@@ -112,6 +112,12 @@ dialog .right{justify-content:flex-end}
 #list .line .state{min-width:55px}
 @media(max-width:790px){.tag,.headings{display:none}.line,.jump{gap:7px}header{flex-wrap:wrap}.tabs button{padding:4px 6px}.jump svg{display:none}.line .arrow{display:none}.jump b{font-size:13px}.line .state{font-size:11px}.right{gap:6px}}
 @media(prefers-reduced-motion:reduce){.flash{animation:none;outline:1px solid var(--blue)}}
+.mouseGrid{display:grid;grid-template-columns:auto repeat(3,minmax(0,1fr));gap:8px 12px;align-items:center;margin:14px 0;text-align:center}
+.mouseGrid select{width:100%;min-width:0;text-align:center}
+.mouseGrid small{margin:0}
+#combo .row{margin:16px 0}
+.tag{width:92px}
+nav button.active,nav button.active:hover{color:white;background:var(--blue)}
 </style>
 <aside><strong>MacBook Air</strong>
 <input id="search" type="search" placeholder="搜索功能或快捷键" aria-label="搜索功能或快捷键">
@@ -128,16 +134,19 @@ dialog .right{justify-content:flex-end}
 <div id="tip" role="tooltip" hidden></div>
 <dialog><b>要保存更改吗？</b><p>直接关闭会丢失本次未保存的设置。</p>
 <div class="right"><button id="discard">不保存</button><button id="cancel" autofocus>取消</button><button id="commit" class="active">保存并关闭</button></div></dialog>
+<dialog id="combo"><b>自定义快捷键</b><div class="row" id="mods"></div>
+<div class="row">按键<select id="letter"></select></div>
+<div class="right"><button id="back">取消</button><button class="active" id="use">确定</button></div></dialog>
 <div id="notice" role="status" hidden></div>
 <script>
 const model=__INITIAL__
 const $=s=>document.querySelector(s)
 const list=$('#list'), search=$('#search'), tip=$('#tip'), dialog=$('dialog')
 const post=(action,extra={})=>window.webkit.messageHandlers.settingsCenter.postMessage({action,...extra})
-const names=['功能总览','快捷键速查','效率工具','访达','显示器','音频','窗口与 Dock','电源与唤醒','运行状态','通用设置']
+const names=['功能总览','快捷键速查','效率工具','Mac Mouse Fix','显示器','音频','窗口与 Dock','电源与唤醒','运行状态','通用设置']
 const icons=['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
 'M2 5h20v14H2z M6 9h.5m3 0h.5m3 0h.5m3 0h.5M6 12h.5m3 0h.5m3 0h.5m3 0h.5M8 15h8',
-'M14 2L4 14h7l-1 8 10-12h-7z','M2 6q0-2 2-2h6l3 3h7q2 0 2 2v10H2z',
+'M14 2L4 14h7l-1 8 10-12h-7z','M5 9a7 7 0 0 1 14 0v6a7 7 0 0 1-14 0z M12 2v7',
 'M2 4h20v13H2z M12 17v4m-5 0h10','M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8m3-11q6 7 0 14',
 'M3 4h18v16H3z M3 9h18M10 9v11','M12 2v10M7 5a9 9 0 1 0 10 0',
 'M2 12h5l3-8 4 16 3-8h5','M3 7h5m5 0h8M3 17h9m5 0h4M8 4h5v6H8zM12 14h5v6h-5z']
@@ -146,7 +155,46 @@ $('nav').innerHTML=names.map((n,i)=>(i===2?'<small>功能设置</small>':i===8?'
   '<button data-page="'+i+'">'+icon(i)+n+'</button>').join('')
 let v={...model.values}, s=model.status, page=model.resume?.page??['overview','shortcuts','settings'].indexOf(v.startPage)
 let filter=model.resume?.filter||0, saving=false, toastTimer
+const buttons=['中键','侧键 4','侧键 5'], gestures={Click:'单击',Double:'双击',Hold:'长按'}
+const mouseKeys=buttons.flatMap((_,i)=>Object.keys(gestures).map(g=>'mouse'+(i+3)+g))
+const symbols={cmd:'⌘',ctrl:'⌃',alt:'⌥',shift:'⇧',left:'←',right:'→',up:'↑',down:'↓',returnKey:'↩',space:'空格',tab:'Tab',escape:'Esc',delete:'⌫'}
+const actions={native:'原样',none:'无',ocr:'框选取字','cmd+v':'粘贴','cmd+c':'复制','cmd+x':'剪切','cmd+z':'撤销','cmd+a':'全选','ctrl+a':'⌃ A'}
+const label=a=>actions[a]||a.split('+').map(x=>symbols[x]||x.toUpperCase()).join(' ')
+const combo=$('#combo')
+let binding
+function customize(k){
+ binding=k
+ const parts=v[k].split('+')
+ $('#mods').innerHTML=['ctrl','alt','shift','cmd'].map(m=>`<label>${symbols[m]}<input type="checkbox" value="${m}" ${parts.includes(m)?'checked':''}></label>`).join('')
+ $('#letter').innerHTML=[...'abcdefghijklmnopqrstuvwxyz0123456789',...Object.keys(symbols).slice(4)].map(x=>`<option value="${x}" ${parts.at(-1)===x?'selected':''}>${label(x)}</option>`).join('')
+ combo.showModal()
+}
+$('#back').onclick=()=>combo.close()
+$('#use').onclick=()=>{
+ v[binding]=[...Array.from(document.querySelectorAll('#mods input:checked'),x=>x.value),$('#letter').value].join('+')
+ combo.close();render()
+}
+function mouseTable(){
+ const cells=buttons.map((b,i)=>'<span>'+b+'</span>'+Object.entries(gestures).map(([g,n])=>{
+   const k='mouse'+(i+3)+g,a=v[k]
+   const choices=[...new Set([...Object.keys(actions),a])].filter(x=>x!=='native'||g==='Click')
+   return `<select aria-label="${b+n}" data-button="${k}">${choices.map(x=>`<option value="${x}" ${a===x?'selected':''}>${label(x)}</option>`).join('')}<option value="custom">自定义…</option></select>`
+ }).join('')).join('')
+ return '<div class="mouseGrid"><span></span><small>单击</small><small>双击</small><small>长按</small>'+cells+'</div>'
+}
+function mouseMappings(){
+ const keys=[]
+ for(const [i,b] of buttons.entries())for(const [g,n] of Object.entries(gestures)){
+   const a=v['mouse'+(i+3)+g]
+   if(a!=='native'&&a!=='none')keys.push([b+' '+n,label(a)])
+ }
+ if(v.mouseHorizontal)keys.push(['横向滚动','⇧ 滚轮'])
+ if(v.mouseZoom)keys.push(['缩放内容','⌃ 滚轮'])
+ return keys
+}
 const fields={
+  mouseSpeed:['滚轮速度',x=>['','慢','中','快'][x]],mouseReverse:['反转滚轮方向'],
+  mouseHorizontal:['Shift 横向滚动'],mouseZoom:['Control 缩放网页、图片和 PDF'],
   startPage:['默认打开',x=>({overview:'功能总览',shortcuts:'快捷键速查',settings:'功能设置'})[x]],smooth:['平滑滚动'],
   ocrKey:['快捷键',x=>'⇧ ⌘ '+x],duration:['提示时长',x=>x+' 秒'],sound:['提示音'],
   finderModifier:['修饰键',x=>x==='ctrl'?'⌃ Control':'⌥ Option'],finderStep:['缩放幅度',x=>x+' px'],reverse:['反向缩放'],
@@ -170,7 +218,8 @@ function features(){
   const source=['USB-C','HDMI 1','HDMI 2','电视桌面'].map((n,i)=>[n,'⌃ '+(v.firstKey+i)])
   return [
     [2,'ocr','框选取字','按 ⇧ ⌘ '+v.ocrKey+' 框选屏幕区域，识别文字并复制到剪贴板。',s.ocr?ok('已注册'):bad('未注册'),[['框选取字','⇧ ⌘ '+v.ocrKey]],['ocrKey','duration','sound']],
-    [3,'finderZoom','缩略图缩放','按住 '+(v.finderModifier==='ctrl'?'Control':'Option')+' 滚动鼠标滚轮，调整文件缩略图大小。',s.finder==='active'?ok('监听中'):s.finder==='idle'?state('等待访达前台'):bad('未加载'),[['调整图标大小',v.finderModifier==='ctrl'?'⌃ 滚轮':'⌥ 滚轮']],['finderModifier','finderStep','reverse']],
+    [3,'mouseFix','按键与滚轮','为中键和侧键分配操作，保留触控板手势。',s.mouse==='active'?ready:s.mouse==='original'?state('原版接管'):bad('未加载'),mouseMappings(),['mouseSpeed','mouseReverse','mouseHorizontal','mouseZoom']],
+    [3,'finderZoom','访达缩略图缩放','按住 '+(v.finderModifier==='ctrl'?'Control':'Option')+' 滚动鼠标滚轮，调整文件缩略图大小。',s.finder==='active'?ok('监听中'):s.finder==='idle'?state('等待访达前台'):bad('未加载'),[['调整图标大小',v.finderModifier==='ctrl'?'⌃ 滚轮':'⌥ 滚轮']],['finderModifier','finderStep','reverse']],
     [4,'sources','输入源切换','用快捷键切换显示器输入源或返回电视桌面。',gate||ready,source,['firstKey']],
     [4,'brightness','背光调节','按 ⌃ F1 降低显示器亮度，按 ⌃ F2 提高亮度。',display||ready,[['调暗','⌃ F1'],['调亮','⌃ F2']],['brightnessStep']],
     [5,'volume','音量与静音','用键盘音量键和静音键控制显示器扬声器。',display||(!s.audio?state('其他音频输出'):ready),[['调整音量','音量 − / +'],['静音','静音键']]],
@@ -182,6 +231,7 @@ function features(){
 }
 function runtime(){
   return [
+    ['鼠标控制',s.mouse==='original'?state('原版接管'):s.mouse==='active'?ok('Hammerspoon'):model.values.mouseFix?bad('未加载'):state('已关闭')],
     ['功能设置菜单',s.entry?ok('已加载'):bad('未加载')],
     ['显示器 USB',s.usb?ok('已连接'):state('未检测到')],
     ['Redmi 外屏',s.screen?ok('在线'):state('未识别')],
@@ -196,6 +246,7 @@ const key=text=>`<kbd>${text}</kbd>`
 
 const hints={
  ocr:['OCR 截图 识字 复制 文字提取','按 Esc 可取消框选。首次使用需允许 Hammerspoon 录制屏幕。'],
+ mouseFix:['鼠标 自定义 按键 双击 长按 鼠标滚轮 横向 缩放','原版 Mac Mouse Fix 启用时自动让出控制。长按 250 毫秒，仅设置双击时等待 260 毫秒。全局缩放需要应用支持双指缩放。'],
  finderZoom:['Finder 图片大小 鼠标 滚轮 图标大小','在访达按 ⌘ 1 切到图标视图，再选「显示」→「显示状态栏」。'],
  sources:['切屏 切源 HDMI Type-C USB-C','需连接显示器 USB。返回电视桌面还需 Mac 识别到外屏。'],
  brightness:['硬件背光 调亮 调暗 屏幕','需连接显示器 USB，并让 Mac 识别到外屏。'],
@@ -208,13 +259,13 @@ const hints={
 function catalog(){
  return features().map(([g,id,name,desc,status,keys=[],params=[]])=>{
    const [aliases,help]=hints[id]||['','']
-   const trigger=keys.length===0?'自动执行':keys.length===1?keys[0][1]:
+   const trigger=id==='mouseFix'?'按键 / 滚轮':keys.length===0?'自动执行':keys.length===1?keys[0][1]:
      id==='sources'?'⌃ '+v.firstKey+'–'+(v.firstKey+3):id==='brightness'?'⌃ F1 / F2':'媒体键'
    const problem=v[id]&&model.values[id]&&status.includes('state warn')
    const badge=!v[id]?state('已关闭'):problem?bad('异常'):ok('已开启')
    if(model.values[id]!==v[id])status=state(v[id]?'待开启':'待关闭')
    else if(!v[id])status=state('已关闭')
-   return {g,id,name,desc,status,keys,params,aliases,help,trigger,badge,problem,all:[id,...params]}
+   return {g,id,name,desc,status,keys,params,aliases,help,trigger,badge,problem,all:[id,...params,...(id==="mouseFix"?mouseKeys:[])]}
  })
 }
 function normalize(t){
@@ -238,8 +289,8 @@ function detail(f){
    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v5m0-9v.5"/></svg></button>`:''
  const reset=nonDefault(f.all)?`<button class="restore" data-restore="${f.id}" aria-label="恢复${f.name}默认设置" title="恢复此功能的默认设置">
    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v6h6M4 11a8 8 0 1 1 2 7"/></svg></button>`:''
- const mapping=f.id==='sources'?`<div class="sources">${f.keys.map(([name,k])=>`<div class="row">${name}${key(k)}</div>`).join('')}</div>`:''
- const issue=f.id==='ocr'?'快捷键未注册，请检查快捷键冲突或取字工具。':'功能未正常加载，请重新加载配置。'
+ const mapping=f.id==='mouseFix'?((s.mouse==='original'?'<p>原版正在接管。请在原版中关闭启用开关。</p>':'')+mouseTable()):f.id==='sources'?`<div class="sources">${f.keys.map(([name,k])=>`<div class="row">${name}${key(k)}</div>`).join('')}</div>`:''
+ const issue=f.id==='mouseFix'?'请运行 tools/finder-wheel/build.sh 后重载，检查辅助功能权限。':f.id==='ocr'?'快捷键未注册，请检查快捷键冲突或取字工具。':'功能未正常加载，请重新加载配置。'
  return `<article id="feature-${f.id}">
   <div class="row"><div class="featureTitle"><b>${f.name}</b>${info}</div>
   <div class="right">${reset}${toggle(f.id,f.name)}</div></div>
@@ -361,7 +412,7 @@ function saved(status){
  notify('已保存并应用')
 }
 function save(close=false){
- if(saving||!changes().length)return
+ if(combo.open||saving||!changes().length)return
  saving=true
  hideTip()
  $('main').inert=$('aside').inert=true
@@ -369,6 +420,7 @@ function save(close=false){
 }
 function requestClose(){
  hideTip()
+ if(combo.open){combo.close();return}
  if(saving||dialog.open)return
  if(changes().length)dialog.showModal()
  else post('close')
@@ -441,6 +493,12 @@ document.addEventListener('click',e=>{
 })
 list.onchange=e=>{
  const el=e.target,k=el.dataset.key
+ if(el.dataset.button){
+   const id=el.dataset.button
+   if(el.value==='custom'){el.value=v[id];customize(id)}
+   else{v[id]=el.value;render()}
+   return
+ }
  if(!k)return
  v[k]=el.type==='checkbox'?el.checked:model.options[k][+el.value]
  render()
@@ -453,7 +511,7 @@ list.onscroll=()=>{
 window.onresize=()=>{hideTip();syncAnchor()}
 search.oninput=()=>{render(false);if(settings())moveTo(page)}
 document.onkeydown=e=>{
- if(dialog.open||saving)return
+ if(dialog.open||combo.open||saving)return
  if(e.metaKey&&e.key.toLowerCase()==='w'){e.preventDefault();requestClose()}
  if(e.metaKey&&e.key.toLowerCase()==='s'){e.preventDefault();save()}
  if(e.metaKey&&e.key.toLowerCase()==='f'){e.preventDefault();search.focus();search.select()}
