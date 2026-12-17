@@ -19,7 +19,6 @@ nav button:hover{background:var(--line)}
 svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.7;flex:none}
 small,h2,p,footer,#summary{color:var(--soft);font-size:12px}
 nav small{display:block;margin:19px 9px 6px;font-weight:600}
-aside>small{margin-top:auto;padding:24px 7px 0;line-height:1.8}
 main{display:flex;flex-direction:column;min-width:0;min-height:0}
 header,footer,.row,.controls,label,.right{display:flex;align-items:center;gap:10px}
 header{padding:20px 24px 12px;justify-content:space-between}
@@ -52,7 +51,6 @@ footer{padding:12px 20px;border-top:1px solid var(--line);flex-wrap:wrap;gap:7px
 aside{padding-top:17px}
 nav button{padding:7px 9px}
 nav small{margin:14px 9px 5px}
-aside>small{padding-top:12px}
 header{min-height:78px;padding-top:16px}
 #list{min-height:0;overscroll-behavior:contain;position:relative}
 #list section{padding:0 15px;margin-bottom:12px}
@@ -122,7 +120,6 @@ nav button.active,nav button.active:hover{color:white;background:var(--blue)}
 <aside><strong>MacBook Air</strong>
 <input id="search" type="search" placeholder="搜索功能或快捷键" aria-label="搜索功能或快捷键">
 <nav></nav>
-<small>锤子菜单 → 功能设置…<br>Hammerspoon 前台 <kbd>⌘ ,</kbd></small>
 </aside>
 <main>
 <header><div><h1></h1><div id="summary"></div></div>
@@ -195,7 +192,7 @@ function mouseMappings(){
 const fields={
   mouseSpeed:['滚轮速度',x=>['','慢','中','快'][x]],mouseReverse:['反转滚轮方向'],
   mouseHorizontal:['Shift 横向滚动'],mouseZoom:['Control 缩放网页、图片和 PDF'],
-  startPage:['默认打开',x=>({overview:'功能总览',shortcuts:'快捷键速查',settings:'功能设置'})[x]],smooth:['平滑滚动'],
+  startPage:['默认打开',x=>({overview:'功能总览',shortcuts:'快捷键速查',settings:'功能设置'})[x]],smooth:['设置页滚动动画'],
   ocrKey:['快捷键',x=>'⇧ ⌘ '+x],duration:['提示时长',x=>x+' 秒'],sound:['提示音'],
   finderModifier:['修饰键',x=>x==='ctrl'?'⌃ Control':'⌥ Option'],finderStep:['缩放幅度',x=>x+' px'],reverse:['反向缩放'],
   brightnessStep:['调节幅度',x=>x+'%'],firstKey:['快捷键组',x=>'⌃ '+x+' – '+(x+3)]
@@ -282,7 +279,7 @@ const jump=(f,content)=>`<button class="jump" data-go="${f.id}" title="${f.desc}
 function compact(f){
  const trigger=f.keys.length?key(f.trigger):f.trigger
  return `<div class="line">${jump(f,icon(f.g)+`<span class="tag">${names[f.g]}</span><b>${f.name}</b><span class="trigger">${trigger}</span>`)}
-  ${f.badge}${toggle(f.id,f.name)}<span class="arrow" data-go="${f.id}">›</span></div>`
+  ${f.problem?f.badge:''}${toggle(f.id,f.name)}<span class="arrow" data-go="${f.id}">›</span></div>`
 }
 function detail(f){
  const info=f.help?`<button class="info" aria-label="${f.name}补充说明" aria-expanded="false" data-tip="${f.help}">
@@ -345,7 +342,7 @@ function render(keep=true){
  if(q){
    title='搜索结果'
    const found=all.filter(f=>matches(f,q))
-   const extras=[0,1,8,9].filter(i=>normalize(names[i]+(['功能中心 ⌘,','键盘','设备状态 USB','默认打开 平滑滚动 恢复默认'][[0,1,8,9].indexOf(i)])).includes(q))
+   const extras=[0,1,8,9].filter(i=>normalize(names[i]+(['功能中心','键盘','设备状态 USB','默认打开 平滑滚动 设置页滚动动画 恢复默认'][[0,1,8,9].indexOf(i)])).includes(q))
    summary=`找到 ${found.length+extras.length} 项 · 点击定位`
    const rows=found.map(compact).join('')+extras.map(i=>`<div class="line"><button class="jump" data-page="${i}">${icon(i)}${names[i]}<span class="trigger">›</span></button></div>`).join('')
    html=rows?panel(rows):empty('没有匹配项，请换个关键词')
@@ -357,8 +354,7 @@ function render(keep=true){
    html=rows?panel(rows):empty(filter===2?'所有功能均已开启':'当前没有已开启的功能')
  }else if(page===1){
    summary='⌃ Control　⌥ Option　⇧ Shift　⌘ Command'
-   html=panel(`<div class="line"><button class="jump" data-page="0">功能设置（Hammerspoon 前台）<span class="trigger">${key('⌘ ,')}</span></button></div>`+
-    all.flatMap(f=>f.keys.map(([name,k])=>`<div class="line">${jump(f,icon(f.g)+name+`<span class="trigger">${key(k)}</span>`)}${f.badge}<span class="arrow" data-go="${f.id}">›</span></div>`)).join(''))
+   html=panel(all.flatMap(f=>f.keys.map(([name,k])=>`<div class="line">${jump(f,icon(f.g)+name+`<span class="trigger">${key(k)}</span>`)}${f.badge}<span class="arrow" data-go="${f.id}">›</span></div>`)).join(''))
  }else if(settings()){
    title='功能设置'
    summary=''
