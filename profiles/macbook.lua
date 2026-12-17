@@ -1,4 +1,5 @@
 local root, config = ...
+local adjustments = dofile(root .. "/core/adjustments.lua")
 local MONITOR_DISCOVER = hs.configdir .. "/redmi-discover.sh"
 local showControlError, trim, showMonitorResult = assert(loadfile(root .. "/core/feedback.lua"))(hs)
 local runTask, note, status = dofile(root .. "/core/monitor-guard.lua")(hs)
@@ -159,7 +160,7 @@ runNextMonitorCommand = function()
         args = {"-B", config.controller .. "/usb_source.py", command}
         if command == "mute" then table.insert(args, tostring(request.queuedAt)) end
     end
-    if request.steps then table.insert(args, tostring(request.steps)) end
+    if request.steps and request.steps > 1 then table.insert(args, tostring(request.steps)) end
     monitorBusy = true
     if command:match("^speaker%-") then activeDark = request end
     runTask(command, executable, args, 20, function(exitCode, stdOut, stdErr, reason)
@@ -199,18 +200,12 @@ runNextMonitorCommand = function()
     end)
 end
 
-local function runMonitorCommand(command)
+local function runMonitorCommand(command, repeated)
     -- Start immediately and merge only adjacent pending brightness requests.
     note(command, "accepted")
-    local last = monitorQueue[#monitorQueue]
-    local units = (config.brightnessStep or 5) // 5
-    if command:match("^brightness%-") and last and last.command:match("^brightness%-") then
-        -- Cancel opposite queued steps without replaying an alternating backlog.
-        local delta = last.command == command and units or -units
-        last.steps = math.min((last.steps or 1) + delta, 8)
-        if last.steps < 0 then last.steps, last.command = -last.steps, command end
-        if last.steps == 0 then table.remove(monitorQueue); return end
-        last.queuedAt = hs.timer.secondsSinceEpoch()
+    if command:match("^brightness%-") and
+        adjustments.brightness(monitorQueue, command, (config.brightnessStep or 5) // 5, repeated, hs.timer.secondsSinceEpoch()) then
+        runNextMonitorCommand()
         return
     end
     if #monitorQueue >= 8 then
@@ -218,13 +213,12 @@ local function runMonitorCommand(command)
         showControlError("显示器操作较慢，请稍候再试")
         return
     end
-    local steps = command:match("^brightness%-") and units > 1 and units or nil
-    table.insert(monitorQueue, {command = command, steps=steps, queuedAt = hs.timer.secondsSinceEpoch()})
+    table.insert(monitorQueue, {command = command, queuedAt = hs.timer.secondsSinceEpoch()})
     runNextMonitorCommand()
 end
 
-local runVolumeCommand, clearVolumeQueue = assert(loadfile(root .. "/integrations/volume.lua"))(
-    hs, config.controller, runTask, note, trim, showControlError, shortcutAllowed, notify)
+local runVolumeCommand, clearVolumeQueue, releaseVolume = assert(loadfile(root .. "/integrations/volume.lua"))(
+    hs, config.controller, runTask, note, trim, showControlError, shortcutAllowed, notify, adjustments)
 
 -- A USB wake is one-way and independent of any outstanding Mi Home response.
 -- Keep only the latest physical event. Retry only before any possible write.
@@ -452,12 +446,18 @@ redmiMediaKeyTap = hs.eventtap.new(
     {
         hs.eventtap.event.types.systemDefined,
         hs.eventtap.event.types.keyDown,
+        hs.eventtap.event.types.keyUp,
     },
     function(event)
         local eventType = event:getType()
+        if eventType == hs.eventtap.event.types.keyUp then
+            adjustments.releaseBrightness(monitorQueue, rawCommands[event:getKeyCode()])
+            return false
+        end
 
         if eventType == hs.eventtap.event.types.systemDefined then
             local key = event:systemKey()
+            if key and key.down == false then adjustments.mediaRelease(key.key, monitorQueue, releaseVolume) end
             if not key or not key.down then
                 return false
             end
@@ -472,9 +472,9 @@ redmiMediaKeyTap = hs.eventtap.new(
             if not shortcutAllowed(command) then return false end
             if command == "mute" and key["repeat"] then return true end
             if command == "volume-up" or command == "volume-down" then
-                runVolumeCommand(command)
+                runVolumeCommand(command, key["repeat"])
             else
-                runMonitorCommand(command)
+                runMonitorCommand(command, key["repeat"])
             end
             return true
         end
@@ -497,7 +497,7 @@ redmiMediaKeyTap = hs.eventtap.new(
                     and event:getProperty(hs.eventtap.event.properties.keyboardEventAutorepeat) == 1 then
                     return true
                 end
-                runMonitorCommand(command)
+                runMonitorCommand(command, brightness and event:getProperty(hs.eventtap.event.properties.keyboardEventAutorepeat) == 1)
                 return true
             end
         end

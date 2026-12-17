@@ -10,7 +10,7 @@ local mock = {
         reads=reads+1
         return {name=function() return audio end,uid=function() return audio=="Mi Monitor" and "hdmi" or "other" end}
     end},
-    configdir=hs.configdir, keycodes=hs.keycodes, fs=hs.fs,
+    configdir=hs.configdir, keycodes=hs.keycodes, fs={pathToAbsolute=function() return "/fake/redmi_monitor.py" end, attributes=function() return "file" end},
     timer={secondsSinceEpoch=function() return clock end, doAfter=function(delay,cb)
         local t={stop=function(self) self.stopped=true end, fire=cb}
         timers[delay]=t
@@ -88,10 +88,10 @@ assert(not media("PLAY") and reads==0)
 assert(media("SOUND_UP") and reads==1 and tasks[8].args[2]=="volume-up")
 assert(media("SOUND_DOWN") and reads==2)
 audio="Xiaomi Headphones"
-tasks[8].done(0,"","")
+tasks[8].done(0,"volume=changed","")
 assert(#notices==1 and notices[1]=="test.volumeChanged")
 assert(reads==3 and #tasks==8 and not media("MUTE"))
-assert(media("BRIGHTNESS_UP",true) and tasks[9].args[2]=="brightness-up")
+assert(media("BRIGHTNESS_UP",true) and tasks[9].args[2]=="--lan" and tasks[9].args[3]=="brightness-up")
 assert(media("BRIGHTNESS_UP",true) and #tasks==9)
 timers[20].fire()
 assert(terminated==1 and #tasks==9)
@@ -112,4 +112,24 @@ assert(press("keyDown",0,0,0,"4") and tasks[11].args[2]=="home")
 assert(press("keyDown",0,1,0,"4"))
 tasks[11].done(0,"home=requested","")
 assert(#tasks==11)
+audio="Mi Monitor"
+local function sound(down,held)
+    return callback({getType=function() return event.types.systemDefined end,
+        systemKey=function() return {key="SOUND_UP",down=down,["repeat"]=held} end})
+end
+assert(sound(true,false))
+for i=1,15 do assert(sound(true,true)) end
+assert(not sound(false,false))
+tasks[12].done(0,"volume=changed","")
+assert(#tasks==12 and #notices==2)
+assert(press("keyDown",0,0,0,"f2"))
+for i=1,20 do assert(press("keyDown",0,1,0,"f2")) end
+assert(not press("keyUp",0,0,0,"f2"))
+tasks[13].done(0,"brightness=40","")
+assert(#tasks==13 and #notices==3)
+assert(press("keyDown",0,0,0,"f2"))
+assert(press("keyDown",0,0,0,"f2"))
+assert(press("keyDown",0,0,0,"f1"))
+tasks[14].done(0,"brightness=45","")
+assert(#tasks==14)
 return "PASS keys, mouse buttons, no movement/scroll, synthetic, repeats, coalescing"

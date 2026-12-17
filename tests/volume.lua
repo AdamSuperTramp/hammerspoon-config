@@ -8,7 +8,7 @@ end
 local volume, clear = assert(loadfile(root .. "/integrations/volume.lua"))(
     {timer={secondsSinceEpoch=function() return now end}}, "/fake", run,
     function() end, function(s) return s end, function() errors=errors+1 end,
-    function() return allowed end, function() signals=signals+1 end)
+    function() return allowed end, function() signals=signals+1 end, dofile(root .. "/core/adjustments.lua"))
 local function pair()
     volume("volume-up")
     volume("volume-down")
