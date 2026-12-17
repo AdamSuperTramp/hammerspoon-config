@@ -1,0 +1,7 @@
+.state/
+config/local.lua
+.local/
+.DS_Store
+.env*
+*.log
+*.bak
