@@ -1,0 +1,94 @@
+local root, prefs = ...
+local center = {}
+local function snapshot()
+    local diag, monitor = redmiDiagnostics(), airMonitorStatus()
+    local gap = redmiDockGapStatus and redmiDockGapStatus()
+    local anchor = redmiDockAnchorStatus and redmiDockAnchorStatus()
+    return {
+        usb=monitor.usb, audio=monitor.audio, screen=monitor.screen,
+        tap=diag.tap, secure=diag.secureInput,
+        busy=diag.busy or monitor.pending or (screenOCRBusy and screenOCRBusy()) or false,
+        ocr=not not (screenOCRHotkey and screenOCRHotkey.enabled),
+        finder=finderZoom and (finderZoom.enabled() and "active" or "idle") or "off",
+        anchor=anchor and (anchor.active and "active" or "idle") or "off",
+        gap=gap and (gap.tracking and "active" or "idle") or "off",
+        wake=redmiWakeWatcher~=nil, cable=redmiUSBWatcher~=nil,
+        entry=airCenterMenu ~= nil
+    }
+end
+
+local function reply(action,value)
+    center.task:setInput(hs.json.encode({action=action,value=value}).."\n")
+end
+
+local function receive(data)
+    if type(data)~="table" then return end
+    if data.action=="ready" then
+        center.openMS=(hs.timer.absoluteTime()-center.started)/1e6
+        return
+    end
+    if data.action=="refresh" then return reply("updateStatus",snapshot()) end
+    if data.action~="save" then return end
+    if snapshot().busy then return reply("warn","有任务正在执行，请稍后再试") end
+    local v = data.values
+    if type(v)=="table" and v.ocr and type(v.ocrKey)=="string"
+        and v.ocrKey:match("^[A-Z]$") and (not screenOCRHotkey or v.ocrKey~=prefs.values.ocrKey)
+        and not hs.hotkey.assignable({"cmd","shift"},v.ocrKey:lower()) then
+        return reply("warn","取字快捷键已被占用，请换一个组合")
+    end
+    local ok, saved, mode = pcall(prefs.apply,v)
+    if not ok or not saved then return reply("warn","设置未通过校验或写入失败") end
+    if mode=="live" then
+        if data.close then return reply("close") end
+        return reply("saved",snapshot())
+    end
+    if not data.close then
+        -- Single-use position, no search text or usage history.
+        hs.settings.set("airCenter.resume", {
+            at=os.time(), page=tonumber(data.page) or 0,
+            offset=tonumber(data.offset) or 0, filter=tonumber(data.filter) or 0
+        })
+    end
+    center.reloadPending=true
+    reply("close")
+end
+
+function center.open(resume)
+    if center.reloadPending then return end
+    if center.task and center.task:isRunning() then return reply("focus") end
+    center.started=hs.timer.absoluteTime()
+    center.openMS=nil
+    local path=root.."/.state/air-center"
+    if not hs.fs.attributes(path) then
+        return hs.alert.show("请先构建功能中心：tools/center/build.sh")
+    end
+    local payload = {values=prefs.values,defaults=prefs.defaults,options=prefs.options,status=snapshot(),resume=resume}
+    local buffer=""
+    local task
+    local function output(sender,chunk)
+        if not sender or sender~=center.task then return false end
+        buffer=buffer..(chunk or "")
+        while buffer:find("\n",1,true) do
+            local line,rest=buffer:match("^([^\n]*)\n(.*)$")
+            buffer=rest
+            local ok,data=pcall(hs.json.decode,line)
+            if ok then receive(data) end
+        end
+        return true
+    end
+    task=hs.task.new(path,function(code)
+        if center.task==task then center.task=nil end
+        if center.reloadPending then
+            -- Let task and IPC callbacks unwind before replacing the Lua state.
+            center.reloadTimer=hs.timer.doAfter(0.15,hs.reload)
+            return
+        end
+        if code~=0 then hs.alert.show("功能中心已异常退出") end
+    end,output,{root.."/ui/center.html"})
+    center.task=task
+    if not task or not task:setInput(hs.json.encode(payload).."\n"):start() then
+        center.task=nil
+        hs.alert.show("无法打开功能中心，请重新构建")
+    end
+end
+return center

@@ -12,7 +12,7 @@ return function(hs)
     end
 
     local function status(tap)
-        return {tap=tap:isEnabled(), secureInput=hs.eventtap.isSecureInputEnabled(),
+        return {busy=next(running) ~= nil, tap=tap:isEnabled(), secureInput=hs.eventtap.isSecureInputEnabled(),
             history=history}
     end
 

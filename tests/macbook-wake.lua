@@ -188,4 +188,14 @@ assert(raw("4",false) and tasks[#tasks].args[3]=="home")
 tasks[#tasks].done(0,"home=requested","")
 assert(key("BRIGHTNESS_UP",{ctrl=true,fn=true}) and tasks[#tasks].args[2]=="brightness-up")
 tasks[#tasks].done(0,"brightness=45","")
+local before=#tasks
+local disabled={audioUID="test", subnet="192.0.2", controller="/fake", dockGap=true,
+    sources=false, volume=false, brightness=false, speakerMode=false, brightnessStep=15}
+assert(loadfile(root.."/profiles/macbook.lua","t",env))(root,disabled)
+assert(not raw("1") and not raw("f2") and not key("BRIGHTNESS_UP",{ctrl=true}))
+assert(not key("SOUND_UP") and not key("MUTE"))
+lid="Yes"; screen(); lid="No"; screen()
+assert(#tasks==before,"window tracking must not send power commands")
+disabled.brightness=true
+assert(raw("f2") and tasks[#tasks].args[3]=="3")
 return "PASS confirmed volume notifications, audio routing, USB volume guards, lid, missed close, delayed assertion, closed USB, coalescing, fast replug, dark in flight, bounded retries"

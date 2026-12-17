@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Hammerspoon · 功能中心</title>
+<style>
+:root {color-scheme:light dark; --bg:#f6f7fa;--rail:#eaeef4;--ink:#1c2532;--soft:#596579;--card:white;--line:#1427451a;--blue:#126bd7;--good:#147547;--warn:#975507;--track:#c2c8d1}
+@media(prefers-color-scheme:dark){:root{--bg:#202226;--rail:#191b1f;--ink:#f8f8fa;--soft:#b0b9c8;--card:#2b2e34;--line:#ffffff1a;--blue:#2275d5;--good:#72d5a4;--warn:#ffc378;--track:#616671}}
+*{box-sizing:border-box}
+body{margin:0;display:grid;grid-template-columns:194px 1fr;grid-template-rows:minmax(0,1fr);height:100vh;background:var(--bg);color:var(--ink);font:13px -apple-system,BlinkMacSystemFont,sans-serif;-webkit-user-select:none}
+aside{background:var(--rail);padding:20px 12px 14px;display:flex;flex-direction:column;border-right:1px solid var(--line);overflow:auto}
+aside strong{font-size:15px;margin:0 6px 14px}
+input[type=search]{width:100%;font:inherit;border-radius:8px;padding:7px 9px;background:var(--card);border:1px solid var(--line);margin-bottom:14px}
+button,select{font:inherit;border:1px solid var(--line);background:var(--card);color:inherit;border-radius:7px;cursor:pointer;padding:5px 11px}
+button:disabled{opacity:.45;cursor:default}
+button:active:not(:disabled){filter:brightness(.92)}
+nav button{display:flex;align-items:center;gap:10px;background:transparent;width:100%;padding:8px 9px;border:none;text-align:left;margin:2px 0}
+nav button:hover{background:var(--line)}
+svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.7;flex:none}
+small,h2,p,footer,#summary{color:var(--soft);font-size:12px}
+nav small{display:block;margin:19px 9px 6px;font-weight:600}
+aside>small{margin-top:auto;padding:24px 7px 0;line-height:1.8}
+main{display:flex;flex-direction:column;min-width:0;min-height:0}
+header,footer,.row,.controls,label,.right{display:flex;align-items:center;gap:10px}
+header{padding:20px 24px 12px;justify-content:space-between}
+h1{font-size:22px;margin:0 0 6px;letter-spacing:-.5px}
+h2{margin:12px 2px 7px;font-size:13px}
+#list{flex:1;overflow:auto;padding:0 24px 18px}
+section{border:1px solid var(--line);border-radius:12px;background:var(--card);margin-bottom:18px;padding:0 16px}
+article+article{border-top:1px solid var(--line)}
+article{padding:15px 0}
+.row{justify-content:space-between;flex-wrap:wrap}
+b{font-size:14px;font-weight:600}
+.right{margin-left:auto}
+p{margin:6px 0 0;line-height:1.6}
+.controls{margin-top:11px;gap:10px 18px;flex-wrap:wrap}
+label{font-size:12px;gap:7px}
+select{padding:3px 5px}
+input[type=checkbox]{appearance:none;margin:0;border-radius:20px;width:32px;height:19px;background:var(--track);padding:2px;cursor:pointer}
+input[type=checkbox]:after{content:"";display:block;width:15px;height:15px;border-radius:50%;background:white;box-shadow:0 1px 3px #0003}
+input:checked,button.active,#save{background:var(--blue);color:white}
+input[type=checkbox]:checked:after{transform:translateX(13px)}
+kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;background:var(--bg);font:500 12px -apple-system;padding:3px 7px;border-radius:5px;white-space:nowrap}
+.state{font-size:12px;color:var(--soft)}
+.good{color:var(--good)}.warn{color:var(--warn)}
+.state:before{content:"";display:inline-block;width:6px;height:6px;background:currentColor;border-radius:50%;vertical-align:2px;margin-right:5px}
+footer{padding:12px 20px;border-top:1px solid var(--line);flex-wrap:wrap;gap:7px}
+#message{flex:1;min-width:100px}
+#empty{text-align:center;padding-top:15vh}
+@media(max-width:710px){body{grid-template-columns:154px 1fr}#list,header,footer{padding-left:12px;padding-right:12px}.row{gap:6px}aside{padding:16px 7px}}
+[hidden]{display:none!important}
+aside{padding-top:17px}
+nav button{padding:7px 9px}
+nav small{margin:14px 9px 5px}
+aside>small{padding-top:12px}
+header{min-height:78px;padding-top:16px}
+#list{min-height:0;overscroll-behavior:contain;position:relative}
+#list section{padding:0 15px;margin-bottom:12px}
+.tabs{display:flex;border-radius:8px;background:var(--line);padding:3px}
+.tabs button,.link,.bare,.jump,.info,.restore{background:none;border:none}
+.tabs button{padding:4px 10px;font-size:12px}
+.tabs button[aria-pressed=true]{background:var(--card);box-shadow:0 1px 3px #0002}
+.line{display:flex;align-items:center;gap:14px;min-height:47px}
+.line+.line,.param{border-top:1px solid var(--line)}
+.jump{flex:1;min-width:0;display:flex;align-items:center;gap:12px;padding:10px 0;text-align:left;min-height:46px}
+.jump:hover,.link{color:light-dark(#0863c8,#83baff)}
+.jump svg{color:var(--soft);margin-left:2px}
+.jump b{font-weight:500}
+.trigger{margin-left:auto;color:var(--soft);font-size:12px}
+.tag{color:var(--soft);width:82px;flex-shrink:0;font-size:12px}
+.headings{color:var(--soft);font-size:12px;padding:0 15px}
+.headings .jump{min-height:31px;padding:0;cursor:default;color:inherit}
+.arrow{font-size:18px;color:var(--soft);width:10px}
+.line .arrow{cursor:pointer}
+.jump:focus-visible,.line:has(.jump:hover){background:var(--bg)}
+#list h2{position:sticky;top:0;background:var(--bg);padding:9px 0;z-index:1;margin:0;color:var(--ink);font-size:14px}
+.group{padding-bottom:6px}
+.group:last-child{min-height:100%}
+article{padding:13px 0;scroll-margin-top:39px}
+article p{margin:7px 0;max-width:53em}
+article .right{gap:14px}
+#list h2{font-size:15px}
+#list .group section{padding:0 16px;margin-bottom:10px}
+.group article{padding:16px 0}
+.group article p{font-size:13px;margin:5px 0 0;line-height:1.6}
+.featureTitle{display:flex;align-items:center;gap:4px}
+.info,.restore{display:grid;place-items:center;color:var(--soft);width:24px;height:24px;padding:0;border-radius:50%}
+.info svg{width:15px;height:15px}
+.info:hover,.info[aria-expanded=true],.restore:hover,.info:focus-visible{background:var(--line);color:light-dark(#0863c8,#83baff)}
+#tip{position:fixed;z-index:5;max-width:min(288px,calc(100vw - 24px));background:var(--card);border:1px solid var(--line);border-radius:9px;box-shadow:0 4px 18px #0003;padding:9px 12px;font-size:12px;line-height:1.6}
+.param:first-child{border-top:0}
+.param{min-height:42px;justify-content:space-between;font-size:13px}
+.group p+.param,.sources{margin-top:12px}
+.group .param:last-child{margin-bottom:-7px}
+select{min-width:114px;text-align:right}
+.sources{border-top:1px solid var(--line);padding:6px 0}
+.sources .row{min-height:31px}
+#summary:empty{display:none}
+header:has(#summary:empty){min-height:0;padding-bottom:4px}
+@media(prefers-reduced-motion:no-preference){
+ .info,.restore,input[type=checkbox]{transition:background-color .12s,color .12s}
+ input[type=checkbox]:after{transition:transform .12s}
+}
+.flash{animation:highlight 1.45s ease-out}
+@keyframes highlight{from{background:rgba(64,148,255,.22)}to{background:transparent}}
+dialog{max-width:390px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:15px;padding:22px;box-shadow:0 12px 40px #0003}
+dialog::backdrop{background:#0004}
+dialog p{font-size:13px;margin:10px 0 20px}
+dialog .right{justify-content:flex-end}
+#notice{position:fixed;bottom:16px;left:55%;transform:translateX(-50%);padding:8px 16px;background:var(--ink);color:var(--card);border-radius:10px;pointer-events:none;z-index:3}
+#refresh{white-space:nowrap}
+#list .line .state{min-width:55px}
+@media(max-width:790px){.tag,.headings{display:none}.line,.jump{gap:7px}header{flex-wrap:wrap}.tabs button{padding:4px 6px}.jump svg{display:none}.line .arrow{display:none}.jump b{font-size:13px}.line .state{font-size:11px}.right{gap:6px}}
+@media(prefers-reduced-motion:reduce){.flash{animation:none;outline:1px solid var(--blue)}}
+</style>
+<aside><strong>MacBook Air</strong>
+<input id="search" type="search" placeholder="搜索功能或快捷键" aria-label="搜索功能或快捷键">
+<nav></nav>
+<small>锤子菜单 → 功能设置…<br>Hammerspoon 前台 <kbd>⌘ ,</kbd></small>
+</aside>
+<main>
+<header><div><h1></h1><div id="summary"></div></div>
+<div class="tabs" hidden><button>全部</button><button>已开启</button><button>已关闭</button></div>
+<button id="refresh">刷新状态</button></header>
+<div id="list"></div>
+<footer hidden><span id="message" role="status"></span><button id="undo">撤销更改</button><button id="save">保存并应用　⌘ S</button></footer>
+</main>
+<div id="tip" role="tooltip" hidden></div>
+<dialog><b>要保存更改吗？</b><p>直接关闭会丢失本次未保存的设置。</p>
+<div class="right"><button id="discard">不保存</button><button id="cancel" autofocus>取消</button><button id="commit" class="active">保存并关闭</button></div></dialog>
+<div id="notice" role="status" hidden></div>
+<script>
+const model=__INITIAL__
+const $=s=>document.querySelector(s)
+const list=$('#list'), search=$('#search'), tip=$('#tip'), dialog=$('dialog')
+const post=(action,extra={})=>window.webkit.messageHandlers.settingsCenter.postMessage({action,...extra})
+const names=['功能总览','快捷键速查','效率工具','访达','显示器','音频','窗口与 Dock','电源与唤醒','运行状态','通用设置']
+const icons=['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+'M2 5h20v14H2z M6 9h.5m3 0h.5m3 0h.5m3 0h.5M6 12h.5m3 0h.5m3 0h.5m3 0h.5M8 15h8',
+'M14 2L4 14h7l-1 8 10-12h-7z','M2 6q0-2 2-2h6l3 3h7q2 0 2 2v10H2z',
+'M2 4h20v13H2z M12 17v4m-5 0h10','M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8m3-11q6 7 0 14',
+'M3 4h18v16H3z M3 9h18M10 9v11','M12 2v10M7 5a9 9 0 1 0 10 0',
+'M2 12h5l3-8 4 16 3-8h5','M3 7h5m5 0h8M3 17h9m5 0h4M8 4h5v6H8zM12 14h5v6h-5z']
+const icon=i=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+icons[i]+'"/></svg>'
+$('nav').innerHTML=names.map((n,i)=>(i===2?'<small>功能设置</small>':i===8?'<small>系统</small>':'')+
+  '<button data-page="'+i+'">'+icon(i)+n+'</button>').join('')
+let v={...model.values}, s=model.status, page=model.resume?.page??['overview','shortcuts','settings'].indexOf(v.startPage)
+let filter=model.resume?.filter||0, saving=false, toastTimer
+const fields={
+  startPage:['默认打开',x=>({overview:'功能总览',shortcuts:'快捷键速查',settings:'功能设置'})[x]],smooth:['平滑滚动'],
+  ocrKey:['快捷键',x=>'⇧ ⌘ '+x],duration:['提示时长',x=>x+' 秒'],sound:['提示音'],
+  finderModifier:['修饰键',x=>x==='ctrl'?'⌃ Control':'⌥ Option'],finderStep:['缩放幅度',x=>x+' px'],reverse:['反向缩放'],
+  brightnessStep:['调节幅度',x=>x+'%'],firstKey:['快捷键组',x=>'⌃ '+x+' – '+(x+3)]
+}
+function toggle(k,name){
+  return `<input type="checkbox" role="switch" aria-label="${name}" data-key="${k}" ${v[k]?'checked':''}>`
+}
+function control(k){
+  const [name,format]=fields[k]
+  const choices=model.options[k]
+  const input=choices?`<select data-key="${k}">${choices.map((x,i)=>`<option value="${i}" ${v[k]===x?'selected':''}>${format(x)}</option>`).join('')}</select>`:toggle(k,name)
+  return `<label class="param">${name}${input}</label>`
+}
+function state(text,kind=''){return `<span class="state ${kind}">${text}</span>`}
+const ok=t=>state(t,'good'), bad=t=>state(t,'warn')
+function features(){
+  const gate=!s.tap?bad('监听异常'):s.secure?state('安全输入中'):!s.usb?state('等待 USB'):null
+  const display=gate||(!s.screen?state('等待外屏'):null)
+  const ready=ok('就绪')
+  const source=['USB-C','HDMI 1','HDMI 2','电视桌面'].map((n,i)=>[n,'⌃ '+(v.firstKey+i)])
+  return [
+    [2,'ocr','框选取字','按 ⇧ ⌘ '+v.ocrKey+' 框选屏幕区域，识别文字并复制到剪贴板。',s.ocr?ok('已注册'):bad('未注册'),[['框选取字','⇧ ⌘ '+v.ocrKey]],['ocrKey','duration','sound']],
+    [3,'finderZoom','缩略图缩放','按住 '+(v.finderModifier==='ctrl'?'Control':'Option')+' 滚动鼠标滚轮，调整文件缩略图大小。',s.finder==='active'?ok('监听中'):s.finder==='idle'?state('等待访达前台'):bad('未加载'),[['调整图标大小',v.finderModifier==='ctrl'?'⌃ 滚轮':'⌥ 滚轮']],['finderModifier','finderStep','reverse']],
+    [4,'sources','输入源切换','用快捷键切换显示器输入源或返回电视桌面。',gate||ready,source,['firstKey']],
+    [4,'brightness','背光调节','按 ⌃ F1 降低显示器亮度，按 ⌃ F2 提高亮度。',display||ready,[['调暗','⌃ F1'],['调亮','⌃ F2']],['brightnessStep']],
+    [5,'volume','音量与静音','用键盘音量键和静音键控制显示器扬声器。',display||(!s.audio?state('其他音频输出'):ready),[['调整音量','音量 − / +'],['静音','静音键']]],
+    [5,'autoAudio','自动切换音频','连接显示器时，将声音从 Mac 内建扬声器切换到显示器。',s.cable?(!s.screen?state('等待外屏'):!s.usb?state('等待 USB'):ok('已加载')):bad('未加载')],
+    [6,'dockAnchor','固定 Dock','双屏使用时，让 Dock 留在 MacBook 内置屏幕上。',s.anchor==='active'?ok('运行中'):s.anchor==='idle'?state('等待适用布局'):bad('未加载')],
+    [6,'dockGap','窗口恢复','开盖后，自动修复 Dock 移动造成的窗口底部空隙。',s.gap==='active'?ok('跟踪中'):s.gap==='idle'?state('等待适用布局'):bad('未加载')],
+    [7,'speakerMode','自动熄屏与唤醒','合盖或拔线时让显示器熄屏，开盖或重新接线时尝试唤醒。',s.wake&&s.cable?ok('已加载'):bad('未加载')]
+  ]
+}
+function runtime(){
+  return [
+    ['功能设置菜单',s.entry?ok('已加载'):bad('未加载')],
+    ['显示器 USB',s.usb?ok('已连接'):state('未检测到')],
+    ['Redmi 外屏',s.screen?ok('在线'):state('未识别')],
+    ['当前音频输出',s.audio?ok('Mi Monitor'):state('其他设备')],
+    ['显示器按键监听',s.tap?ok('正常'):bad('已停止')],
+    ['系统安全输入',s.secure?state('可能拦截快捷键'):ok('未开启')],
+    ['设备任务与 OCR',s.busy?state('执行中'):ok('空闲')]
+  ].map(([n,status])=>row(n,status)).join('')
+}
+function row(n,tail){return `<article><div class="row"><span>${n}</span><div class="right">${tail}</div></div></article>`}
+const key=text=>`<kbd>${text}</kbd>`
+
+const hints={
+ ocr:['OCR 截图 识字 复制 文字提取','按 Esc 可取消框选。首次使用需允许 Hammerspoon 录制屏幕。'],
+ finderZoom:['Finder 图片大小 鼠标 滚轮 图标大小','在访达按 ⌘ 1 切到图标视图，再选「显示」→「显示状态栏」。'],
+ sources:['切屏 切源 HDMI Type-C USB-C','需连接显示器 USB。返回电视桌面还需 Mac 识别到外屏。'],
+ brightness:['硬件背光 调亮 调暗 屏幕','需连接显示器 USB，并让 Mac 识别到外屏。'],
+ volume:['声音 喇叭','仅在声音输出到显示器时生效。使用耳机时，按键仍控制耳机。'],
+ autoAudio:['自动选择显示器音频 耳机 输出','使用耳机时不切换。手动更改输出后，本次连接期间会保留你的选择。'],
+ dockAnchor:['程序坞 固定位置','适用于内屏为主屏、外屏在上方且 Dock 位于底部的布局。'],
+ dockGap:['程序坞 空白 窗口布局 间隙','仅恢复能确认原位置的窗口，跳过手动调整过的窗口。'],
+ speakerMode:['合盖 开盖 休眠 睡眠 黑屏 亮屏','熄屏时显示器进入音箱模式。自动唤醒需要连接显示器 USB。'],
+}
+function catalog(){
+ return features().map(([g,id,name,desc,status,keys=[],params=[]])=>{
+   const [aliases,help]=hints[id]||['','']
+   const trigger=keys.length===0?'自动执行':keys.length===1?keys[0][1]:
+     id==='sources'?'⌃ '+v.firstKey+'–'+(v.firstKey+3):id==='brightness'?'⌃ F1 / F2':'媒体键'
+   const problem=v[id]&&model.values[id]&&status.includes('state warn')
+   const badge=!v[id]?state('已关闭'):problem?bad('异常'):ok('已开启')
+   if(model.values[id]!==v[id])status=state(v[id]?'待开启':'待关闭')
+   else if(!v[id])status=state('已关闭')
+   return {g,id,name,desc,status,keys,params,aliases,help,trigger,badge,problem,all:[id,...params]}
+ })
+}
+function normalize(t){
+ return t.toLowerCase().replace(/control|ctrl/g,'⌃').replace(/command|cmd/g,'⌘')
+ .replace(/shift/g,'⇧').replace(/option|alt/g,'⌥').replace(/[\s+]/g,'').replace(/⌘⇧/g,'⇧⌘')
+}
+function matches(f,q){
+ return normalize([names[f.g],f.name,f.desc,f.help,f.aliases,f.trigger,...f.keys.flat(),...f.params.map(k=>fields[k][0])].join(' ')).includes(q)
+}
+const changes=()=>Object.keys(v).filter(k=>v[k]!==model.values[k])
+const nonDefault=keys=>keys.some(k=>v[k]!==model.defaults[k])
+const settings=()=>page>=2&&page<=7&&!normalize(search.value)
+const jump=(f,content)=>`<button class="jump" data-go="${f.id}" title="${f.desc}">${content}</button>`
+function compact(f){
+ const trigger=f.keys.length?key(f.trigger):f.trigger
+ return `<div class="line">${jump(f,icon(f.g)+`<span class="tag">${names[f.g]}</span><b>${f.name}</b><span class="trigger">${trigger}</span>`)}
+  ${f.badge}${toggle(f.id,f.name)}<span class="arrow" data-go="${f.id}">›</span></div>`
+}
+function detail(f){
+ const info=f.help?`<button class="info" aria-label="${f.name}补充说明" aria-expanded="false" data-tip="${f.help}">
+   <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v5m0-9v.5"/></svg></button>`:''
+ const reset=nonDefault(f.all)?`<button class="restore" data-restore="${f.id}" aria-label="恢复${f.name}默认设置" title="恢复此功能的默认设置">
+   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v6h6M4 11a8 8 0 1 1 2 7"/></svg></button>`:''
+ const mapping=f.id==='sources'?`<div class="sources">${f.keys.map(([name,k])=>`<div class="row">${name}${key(k)}</div>`).join('')}</div>`:''
+ const issue=f.id==='ocr'?'快捷键未注册，请检查快捷键冲突或取字工具。':'功能未正常加载，请重新加载配置。'
+ return `<article id="feature-${f.id}">
+  <div class="row"><div class="featureTitle"><b>${f.name}</b>${info}</div>
+  <div class="right">${reset}${toggle(f.id,f.name)}</div></div>
+  <p>${f.desc}</p>
+  ${f.problem?`<p class="warn">${issue}</p>`:''}
+  ${v[f.id]?mapping+f.params.map(control).join(''):''}</article>`
+}
+function panel(content){return `<section>${content}</section>`}
+function empty(t){return `<div id="empty">${t}</div>`}
+function mark(i){
+ for(const b of document.querySelectorAll('nav button')){
+   const active=+b.dataset.page===i
+   b.classList.toggle('active',active)
+   if(active)b.setAttribute('aria-current','location')
+   else b.removeAttribute('aria-current')
+ }
+}
+function syncAnchor(){
+ if(!settings())return
+ const top=list.getBoundingClientRect().top
+ let current=2
+ for(const group of list.querySelectorAll('.group')){
+   if(group.getBoundingClientRect().top>top+3)break
+   current=+group.dataset.group
+ }
+ if(page!==current){page=current;mark(page)}
+}
+function moveTo(group,id){
+ const target=id?$('#feature-'+id):$('#group-'+group)
+ if(!target)return
+ const container=$('#group-'+group)
+ const first=container.querySelector('article')
+ const anchor=target===first?container:target
+ const inset=anchor===container?0:container.querySelector('h2').offsetHeight
+ const top=anchor.getBoundingClientRect().top-list.getBoundingClientRect().top+list.scrollTop-inset
+ const smooth=v.smooth&&!matchMedia('(prefers-reduced-motion: reduce)').matches
+ list.scrollTo({top,behavior:smooth?'smooth':'instant'})
+ if(id){
+   target.classList.add('flash')
+   setTimeout(()=>target.classList.remove('flash'),1450)
+ }
+}
+function render(keep=true){
+ hideTip()
+ const offset=keep?list.scrollTop:0
+ const all=catalog(), q=normalize(search.value.trim()), count=all.filter(f=>v[f.id]).length
+ const overview=!q&&page===0
+ let title=names[page], summary='', html=''
+ $('.tabs').hidden=!overview
+ $('#refresh').hidden=page!==8||!!q
+ $('.tabs').querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',i===filter))
+ if(q){
+   title='搜索结果'
+   const found=all.filter(f=>matches(f,q))
+   const extras=[0,1,8,9].filter(i=>normalize(names[i]+(['功能中心 ⌘,','键盘','设备状态 USB','默认打开 平滑滚动 恢复默认'][[0,1,8,9].indexOf(i)])).includes(q))
+   summary=`找到 ${found.length+extras.length} 项 · 点击定位`
+   const rows=found.map(compact).join('')+extras.map(i=>`<div class="line"><button class="jump" data-page="${i}">${icon(i)}${names[i]}<span class="trigger">›</span></button></div>`).join('')
+   html=rows?panel(rows):empty('没有匹配项，请换个关键词')
+ }else if(overview){
+   summary=`共 ${all.length} 项功能 · 已开启 ${count} 项`
+   const problems=all.filter(f=>f.problem).length
+   if(problems)summary+=` · ${problems} 项异常`
+   const rows=all.filter(f=>!filter||v[f.id]===(filter===1)).map(compact).join('')
+   html=rows?panel(rows):empty(filter===2?'所有功能均已开启':'当前没有已开启的功能')
+ }else if(page===1){
+   summary='⌃ Control　⌥ Option　⇧ Shift　⌘ Command'
+   html=panel(`<div class="line"><button class="jump" data-page="0">功能设置（Hammerspoon 前台）<span class="trigger">${key('⌘ ,')}</span></button></div>`+
+    all.flatMap(f=>f.keys.map(([name,k])=>`<div class="line">${jump(f,icon(f.g)+name+`<span class="trigger">${key(k)}</span>`)}${f.badge}<span class="arrow" data-go="${f.id}">›</span></div>`)).join(''))
+ }else if(settings()){
+   title='功能设置'
+   summary=''
+   html=names.slice(2,8).map((name,i)=>`<div id="group-${i+2}" class="group" data-group="${i+2}"><h2>${name}</h2>${panel(all.filter(f=>f.g===i+2).map(detail).join(''))}</div>`).join('')
+ }else if(page===8){
+   summary='仅在打开窗口或手动刷新时读取本机状态'
+   html='<h2>系统与连接</h2>'+panel(runtime())+'<h2>功能状态</h2>'+panel(all.map(f=>`<div class="line">${jump(f,f.name)}${f.status}</div>`).join(''))
+ }else{
+   summary='仅保存在这台 Mac 上'
+   html='<h2>功能中心</h2>'+panel(control('startPage')+control('smooth'))+
+    '<h2>重置</h2>'+panel(`<article><div class="row"><b>恢复全部默认设置</b><button id="reset" ${nonDefault(Object.keys(v))?'':'disabled'}>全部恢复默认</button></div>
+    <p>包括所有功能开关、快捷键和通用偏好。保存前可以撤销。</p></article>`)
+ }
+ $('h1').textContent=title
+ $('#summary').textContent=summary
+ mark(q?-1:page)
+ list.innerHTML=html
+ const n=changes().length
+ $('footer').hidden=!n
+ $('#message').className=''
+ $('#message').textContent=`已修改 ${n} 项设置`
+ list.scrollTop=offset
+}
+function navigate(i,id){
+ hideTip()
+ const same=settings()&&i>=2&&i<=7
+ search.value=''
+ page=i
+ if(!same)render(false)
+ if(settings())moveTo(i,id)
+}
+function notify(text){
+ clearTimeout(toastTimer)
+ $('#notice').textContent=text
+ $('#notice').hidden=false
+ toastTimer=setTimeout(()=>$('#notice').hidden=true,1800)
+}
+function warn(t){
+ saving=false
+ $('main').inert=$('aside').inert=false
+ $('#message').className='warn'
+ $('#message').textContent=t
+}
+function updateStatus(status){s=status;render();notify('状态已刷新')}
+function saved(status){
+ saving=false
+ $('main').inert=$('aside').inert=false
+ model.values={...v}
+ s=status
+ render()
+ notify('已保存并应用')
+}
+function save(close=false){
+ if(saving||!changes().length)return
+ saving=true
+ hideTip()
+ $('main').inert=$('aside').inert=true
+ post('save',{values:v,close,page,offset:list.scrollTop,filter})
+}
+function requestClose(){
+ hideTip()
+ if(saving||dialog.open)return
+ if(changes().length)dialog.showModal()
+ else post('close')
+}
+$('#discard').onclick=()=>post('close')
+$('#cancel').onclick=()=>dialog.close()
+$('#commit').onclick=()=>{dialog.close();save(true)}
+$('#save').onclick=()=>save()
+$('#undo').onclick=()=>{v={...model.values};render()}
+$('#refresh').onclick=()=>post('refresh')
+let anchor, pinned=false, tipTimer
+function hideTip(){
+ clearTimeout(tipTimer)
+ if(anchor){
+   anchor.setAttribute('aria-expanded','false')
+   anchor.removeAttribute('aria-describedby')
+ }
+ tip.hidden=true
+ anchor=null
+ pinned=false
+}
+function showTip(button,lock){
+ hideTip()
+ anchor=button
+ pinned=lock
+ tip.textContent=button.dataset.tip
+ tip.hidden=false
+ button.setAttribute('aria-expanded','true')
+ button.setAttribute('aria-describedby','tip')
+ const r=button.getBoundingClientRect()
+ const x=Math.min(innerWidth-tip.offsetWidth-12,Math.max(12,r.left-12))
+ const y=r.top>tip.offsetHeight+20?r.top-tip.offsetHeight-6:r.bottom+6
+ tip.style.left=x+'px'
+ tip.style.top=Math.max(8,Math.min(y,innerHeight-tip.offsetHeight-8))+'px'
+}
+list.onpointerover=e=>{
+ const b=e.target.closest('.info')
+ if(!b||pinned||b.contains(e.relatedTarget))return
+ clearTimeout(tipTimer)
+ tipTimer=setTimeout(()=>showTip(b,false),300)
+}
+list.onpointerout=e=>{
+ const b=e.target.closest('.info')
+ if(b&&!pinned&&!b.contains(e.relatedTarget))hideTip()
+}
+document.addEventListener('focusin',e=>{
+ if(anchor&&anchor!==e.target&&!tip.contains(e.target))hideTip()
+ if(e.target.matches('.info:focus-visible')&&anchor!==e.target)showTip(e.target,false)
+})
+document.addEventListener('click',e=>{
+ if(tip.contains(e.target))return
+ const info=e.target.closest('.info')
+ if(info){
+   if(anchor===info&&pinned)hideTip()
+   else showTip(info,true)
+   return
+ }
+ hideTip()
+ const target=e.target.closest('[data-page],[data-go],[data-restore],#reset,.tabs button')
+ if(!target)return
+ const d=target.dataset
+ if(d.page!==undefined)return navigate(+d.page)
+ if(d.go)return navigate(catalog().find(f=>f.id===d.go).g,d.go)
+ if(d.restore){
+   const f=catalog().find(f=>f.id===d.restore)
+   for(const k of f.all)v[k]=model.defaults[k]
+   render()
+ }else if(target.id==='reset'){v={...model.defaults};render()}
+ else{filter=[...$('.tabs').children].indexOf(target);render(false)}
+})
+list.onchange=e=>{
+ const el=e.target,k=el.dataset.key
+ if(!k)return
+ v[k]=el.type==='checkbox'?el.checked:model.options[k][+el.value]
+ render()
+ $('[data-key="'+k+'"]')?.focus({preventScroll:true})
+}
+list.onscroll=()=>{
+ hideTip()
+ syncAnchor()
+}
+window.onresize=()=>{hideTip();syncAnchor()}
+search.oninput=()=>{render(false);if(settings())moveTo(page)}
+document.onkeydown=e=>{
+ if(dialog.open||saving)return
+ if(e.metaKey&&e.key.toLowerCase()==='w'){e.preventDefault();requestClose()}
+ if(e.metaKey&&e.key.toLowerCase()==='s'){e.preventDefault();save()}
+ if(e.metaKey&&e.key.toLowerCase()==='f'){e.preventDefault();search.focus();search.select()}
+ if(e.key==='Enter'&&e.target===search&&search.value)list.querySelector('.jump')?.click()
+ if(e.key==='Escape'){
+   e.preventDefault()
+   if(anchor)hideTip()
+   else if(search.value){search.value='';search.oninput()}
+   else requestClose()
+ }
+}
+render()
+if(model.resume){list.scrollTop=model.resume.offset;notify('已保存并应用')}
+</script>
+</html>

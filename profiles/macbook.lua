@@ -15,6 +15,7 @@ local AUTO_MONITOR_AUDIO = config.autoAudio
 local AUTO_SPEAKER_MODE = config.speakerMode
 local REPAIR_DOCK_GAP = config.dockGap
 local ANCHOR_DOCK = config.dockAnchor
+local TRACK_LID = AUTO_SPEAKER_MODE or REPAIR_DOCK_GAP
 local INTERNAL_AUDIO_UID = "BuiltInSpeakerDevice"
 
 local displayNamePatterns = {
@@ -201,10 +202,12 @@ local function runMonitorCommand(command)
     -- Start immediately and merge only adjacent pending brightness requests.
     note(command, "accepted")
     local last = monitorQueue[#monitorQueue]
+    local units = (config.brightnessStep or 5) // 5
     if command:match("^brightness%-") and last and last.command:match("^brightness%-") then
         -- Cancel opposite queued steps without replaying an alternating backlog.
-        local delta = last.command == command and 1 or -1
+        local delta = last.command == command and units or -units
         last.steps = math.min((last.steps or 1) + delta, 8)
+        if last.steps < 0 then last.steps, last.command = -last.steps, command end
         if last.steps == 0 then table.remove(monitorQueue); return end
         last.queuedAt = hs.timer.secondsSinceEpoch()
         return
@@ -214,7 +217,8 @@ local function runMonitorCommand(command)
         showControlError("显示器操作较慢，请稍候再试")
         return
     end
-    table.insert(monitorQueue, {command = command, queuedAt = hs.timer.secondsSinceEpoch()})
+    local steps = command:match("^brightness%-") and units > 1 and units or nil
+    table.insert(monitorQueue, {command = command, steps=steps, queuedAt = hs.timer.secondsSinceEpoch()})
     runNextMonitorCommand()
 end
 
@@ -272,6 +276,7 @@ local function startLight()
 end
 
 local function requestLight(reason)
+    if not AUTO_SPEAKER_MODE then return end
     if wakeTask and pendingLight then return end
     cancelLight()
     -- A new cable/open event supersedes any queued automatic screen-off.
@@ -349,13 +354,13 @@ local function handleScreenChange()
     local previouslyVisible = monitorConnected
     -- Launch the time-critical command before display and audio enumeration.
     local previous = lastLid
-    local current = AUTO_SPEAKER_MODE and lidState()
+    local current = TRACK_LID and lidState()
     if current == "Yes" or current == "No" then
         lastLid = current
         if previous ~= current then recordSpeaker("closed=" .. current) end
         if previous == "No" and current == "Yes" then
             cancelLight()
-            if previouslyVisible and monitorUSBConnected() then runMonitorCommand("speaker-dark") end
+            if AUTO_SPEAKER_MODE and previouslyVisible and monitorUSBConnected() then runMonitorCommand("speaker-dark") end
             windowEvent("close")
         elseif previous == "Yes" and current == "No" then
             seenOpen = math.floor(hs.timer.secondsSinceEpoch())
@@ -365,7 +370,7 @@ local function handleScreenChange()
             windowEvent("layout")
         end
     end
-    if not AUTO_SPEAKER_MODE then windowEvent("layout") end
+    if not TRACK_LID then windowEvent("layout") end
     refreshMonitorConnected()
     if not monitorConnected then resetAudioSelection()
     elseif not previouslyVisible then selectMonitorAudio(1) end
@@ -375,13 +380,13 @@ handleScreenChange()
 redmiScreenWatcher = hs.screen.watcher.new(handleScreenChange)
 redmiScreenWatcher:start()
 local attached
-if AUTO_SPEAKER_MODE or AUTO_MONITOR_AUDIO then
+if TRACK_LID or AUTO_MONITOR_AUDIO then
     attached = monitorUSBConnected()
     redmiUSBWatcher = hs.usb.watcher.new(function(device)
         if not isMonitorUSB(device) then return end
         if device.eventType == "added" then
             attached = true
-            if AUTO_SPEAKER_MODE then
+            if TRACK_LID then
                 requestLight("USB")
                 -- Attaching in clamshell mode must not look like a later close.
                 lastLid = lidState() or lastLid
@@ -402,7 +407,7 @@ if AUTO_SPEAKER_MODE or AUTO_MONITOR_AUDIO then
     end)
     redmiUSBWatcher:start()
 end
-if AUTO_SPEAKER_MODE then
+if TRACK_LID then
     local function checkOpen()
         if lastLid == "Yes" then handleScreenChange() end
         local stamp = lidOpenTime()
@@ -436,7 +441,11 @@ if AUTO_SPEAKER_MODE then
     redmiWakeWatcher:start()
 end
 
-local mediaCommands, controlOnly, rawCommands = assert(loadfile(root .. "/modules/keys.lua"))(hs)
+local mediaCommands, controlOnly, rawCommands = assert(loadfile(root .. "/modules/keys.lua"))(hs, config.firstKey)
+function airMonitorStatus()
+    return {usb=monitorUSBConnected(), screen=monitorConnected, audio=isTVAudioSelected(),
+        pending=not not (monitorBusy or wakeTask or pendingLight or lightTimer or activeDark)}
+end
 
 redmiMediaKeyTap = hs.eventtap.new(
     {
@@ -453,7 +462,8 @@ redmiMediaKeyTap = hs.eventtap.new(
             end
 
             local command = mediaCommands[key.key]
-            if not command and controlOnly(event:getFlags(), true) then
+            if command and config.volume == false then return false end
+            if not command and config.brightness ~= false and controlOnly(event:getFlags(), true) then
                 if key.key == "BRIGHTNESS_DOWN" then command = "brightness-down" end
                 if key.key == "BRIGHTNESS_UP" then command = "brightness-up" end
             end
@@ -477,6 +487,8 @@ redmiMediaKeyTap = hs.eventtap.new(
             local command = rawCommands[keyCode]
             if command then
                 local brightness = command:match("^brightness%-")
+                if brightness and config.brightness == false then return false end
+                if not brightness and config.sources == false then return false end
                 if not controlOnly(flags, brightness) then return false end
                 if not shortcutAllowed(command) then return false end
                 if not brightness
@@ -497,4 +509,6 @@ redmiMediaKeyTap:start()
 -- Automatic input selection is disabled on both hosts.
 -- Do not load redmi_autosource without explicit authorization.
 
-hs.alert.show("Redmi 控制快捷键已启用", 1)
+if config.sources ~= false or config.volume ~= false or config.brightness ~= false then
+    hs.alert.show("Redmi 控制快捷键已加载", 1)
+end

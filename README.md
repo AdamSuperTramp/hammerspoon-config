@@ -36,3 +36,19 @@ Air 的 subnet 填写可信 /24 网段前三段。volume-target 必须先验证 
 ## 验证
 
 启动 Hammerspoon 并安装其 hs 命令行工具后运行 `scripts/test.sh`。测试模拟键鼠、屏幕和设备操作，另行编译 Swift 排版测试。控制台查看 `hammerspoonConfigRoot` 确认加载位置，启用显示器后可用 `redmiDiagnostics()` 检查监听和最近任务。
+
+### Finder 缩略图缩放（MacBook 试用）
+
+访达按 ⌘1 进入图标视图，在“显示”菜单打开状态栏。指针放在前台窗口图标区，按住 Control 滚动鼠标。功能中心可选每步像素数，最小为 4。切出访达即移除滚轮监听，无轮询。
+
+执行 `tools/finder-wheel/build.sh` 后重载。扩展使用 Hammerspoon 自带的 LuaSkin，仅在访达前台接收 HID 滚轮事件。每个匹配的离散竖向事件只按方向走一步，成功调整后截停，普通滚动和其他应用继续由 Mac Mouse Fix 处理。鼠标若把单格拆成多条原始事件，刻度与事件可能不一一对应。用 `hs -c 'print(finderZoom.mode)'` 确认 wheel 模式。移走 `.state/finder-wheel.so` 并重载可退回 compat 模式，使用原先的模拟手势和 50 毫秒合并。若无反应，先检查状态栏、辅助功能权限和前台窗口。用 `hs -c 'finderZoom.stop()'` 临时停用，重载恢复。长期停用可在 config/local.lua 返回的配置表中设置 `finderZoom = false` 后重载。
+
+### Air 功能中心
+
+在 macbook 配置下执行 `tools/center/build.sh`，重载后点击锤子菜单的「功能设置…」，或在 Hammerspoon 前台按 ⌘,。锤子菜单在运行时显示中文，「Hammerspoon 偏好设置…」仍打开内置偏好。菜单扩展使用 /Applications/Hammerspoon.app 内的 LuaSkin 和 menuBarMenu，窗口使用系统 AppKit、WebKit。窗口程序位于忽略目录 .state，关闭即退出。菜单扩展在进程内只加载一次，更新菜单源码后需重新构建并重启 Hammerspoon。升级 Hammerspoon 后如菜单不可用，重新构建并重启 Hammerspoon。也可在控制台运行 `showAirCenter()`。
+
+- 「功能总览」可按开关筛选。点总览、快捷键或搜索结果定位到具体功能。六个分类共用连续滚动列表，悬停标题旁的 ⓘ 查看补充条件，点击固定，按 Esc 关闭。偏离默认值时可用开关左侧的 ↺ 恢复单项默认值。运行状态在打开或手动刷新时读取，未向设备发送测试命令。
+- 「通用设置」可选启动页、平滑滚动和全部恢复默认。更改后按 ⌘S 保存，关闭时可取消、放弃或保存。重置也需保存。提示音、提示时长、缩放步长与方向、显示器按键开关及背光步长等按需读取的参数可直接应用。其他改动会重载配置，自动音频按原规则重新判断。普通保存重载后用 airCenter.resume 一次性恢复页码、筛选和滚动位置，关闭时保存则不重开。
+- 设置仅在本机 hs.settings 的 airCenter.v1 中保存与默认值不同的字段。默认值来自 core/air-settings.lua 和主机原配置。恢复默认后仍需保存。
+- 访达默认 Control 滚轮，可选 Option，后者需要鼠标驱动能传递相应滚轮事件。每格数值为单次接受事件的近似像素量。窗口恢复与空隙修复共用 dockGap。关闭合盖电源动作可独立保留窗口恢复。
+- 若偏好导致异常，在 Hammerspoon 控制台执行 `hs.settings.clear("airCenter.v1"); hs.reload()`。功能中心入口不依赖窗口二进制的存在，构建失败不影响其他快捷键。

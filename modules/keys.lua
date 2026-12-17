@@ -1,4 +1,5 @@
-local hs = ...
+local hs, first = ...
+first = first or 1
 local mediaCommands = {
     SOUND_UP = "volume-up",
     SOUND_DOWN = "volume-down",
@@ -14,10 +15,10 @@ end
 local rawCommands = {
     [hs.keycodes.map.f1] = "brightness-down",
     [hs.keycodes.map.f2] = "brightness-up",
-    [hs.keycodes.map["1"]] = "source-usbc",
-    [hs.keycodes.map["2"]] = "source-hdmi1",
-    [hs.keycodes.map["3"]] = "source-hdmi2",
-    [hs.keycodes.map["4"]] = "home",
+    [hs.keycodes.map[tostring(first + 0)]] = "source-usbc",
+    [hs.keycodes.map[tostring(first + 1)]] = "source-hdmi1",
+    [hs.keycodes.map[tostring(first + 2)]] = "source-hdmi2",
+    [hs.keycodes.map[tostring(first + 3)]] = "home",
 }
 
 return mediaCommands, controlOnly, rawCommands

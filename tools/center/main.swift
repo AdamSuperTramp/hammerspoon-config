@@ -1,0 +1,121 @@
+import AppKit
+import WebKit
+
+// AppKit routes command equivalents before WebKit receives a keydown.
+final class SettingsWindow: NSWindow {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection([.command,.control,.option,.shift]) == .command,
+           let web = contentView as? WKWebView {
+            switch event.charactersIgnoringModifiers {
+            case "w": performClose(nil)
+            case "s": web.evaluateJavaScript("if (!dialog.open) save()")
+            case "f": web.evaluateJavaScript("if (!dialog.open) { search.focus(); search.select() }")
+            default: return super.performKeyEquivalent(with: event)
+            }
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+// One short-lived window. Only the parent task's pipes carry preferences.
+final class Center: NSObject, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+    let window: NSWindow
+    let web: WKWebView
+
+    override init() {
+        let screens = NSScreen.screens
+        let screen = screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main!
+        let f = screen.visibleFrame
+        let w = min(900, f.width - 32), h = min(660, f.height - 56)
+        let rect = NSRect(x: f.midX-w/2, y: f.midY-h/2, width: w, height: h)
+        window = SettingsWindow(contentRect: rect, styleMask: [.titled, .closable, .resizable],
+                          backing: .buffered, defer: false)
+        let cfg = WKWebViewConfiguration()
+        cfg.websiteDataStore = .nonPersistent()
+        web = WKWebView(frame: .zero, configuration: cfg)
+        super.init()
+        cfg.userContentController.add(self, name: "settingsCenter")
+        web.navigationDelegate = self
+        window.title = "Hammerspoon · 功能中心"
+        window.contentMinSize = NSSize(width: 580, height: 390)
+        window.contentView = web
+        window.delegate = self
+        window.isReleasedWhenClosed = false
+    }
+
+    func focus() {
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(web)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(action.request.url?.absoluteString == "about:blank" ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        focus()
+        send(["action": "ready"])
+    }
+
+    func send(_ object: [String: Any]) {
+        guard var data = try? JSONSerialization.data(withJSONObject: object) else { return }
+        data.append(10)
+        FileHandle.standardOutput.write(data)
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let data = message.body as? [String: Any] else { return }
+        if data["action"] as? String == "close" { window.close() }
+        else { send(data) }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        web.evaluateJavaScript("requestClose()") { [weak self] _, error in
+            if error != nil { self?.window.close() }
+        }
+        return false
+    }
+
+    func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
+
+    func receive(_ line: String) {
+        guard let item = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+              let action = item["action"] as? String else { return }
+        switch action {
+        case "focus": focus()
+        case "close": window.close()
+        case "warn", "updateStatus", "saved":
+            web.callAsyncJavaScript("window[method](value)",
+                arguments: ["method": action, "value": item["value"] ?? ""],
+                in: nil, in: .page, completionHandler: nil)
+        default: break
+        }
+    }
+}
+
+guard CommandLine.arguments.count == 2, let initial = readLine(),
+      let template = try? String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8)
+else { exit(1) }
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let center = Center()
+let menu = NSMenu()
+for (name, selector, key) in [("关闭", #selector(NSWindow.performClose(_:)), "w"),
+                             ("全选", #selector(NSText.selectAll(_:)), "a"),
+                             ("复制", #selector(NSText.copy(_:)), "c"),
+                             ("粘贴", #selector(NSText.paste(_:)), "v"),
+                             ("剪切", #selector(NSText.cut(_:)), "x")] {
+    menu.addItem(withTitle: name, action: selector, keyEquivalent: key)
+}
+app.mainMenu = menu
+center.web.loadHTMLString(template.replacingOccurrences(of: "__INITIAL__", with: initial), baseURL: nil)
+DispatchQueue.global(qos: .utility).async {
+    while let line = readLine() {
+        DispatchQueue.main.async { center.receive(line) }
+    }
+    DispatchQueue.main.async { NSApp.terminate(nil) }
+}
+app.run()

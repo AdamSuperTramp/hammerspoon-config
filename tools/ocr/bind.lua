@@ -1,5 +1,6 @@
 -- Only the exit code is needed. Keep recognized text out of the overlay.
-return function(hs, executable)
+return function(hs, executable, config)
+    config = config or {}
     local task, banner, timer, chime
     local function playConfirmation()
         -- Use a private sound instance so other Glass alerts keep their volume.
@@ -34,10 +35,10 @@ return function(hs, executable)
         banner[2] = {type="text", text=messages[code] or "OCR 异常退出", textSize=14,
             textAlignment="center", textColor={white=0.13}, frame={x=0,y=8,w=width,h=22}}
         banner:show(0.08)
-        if code == 0 then pcall(playConfirmation) end
-        timer = hs.timer.doAfter(code == 0 and 1.5 or 3, function() dismiss(0.12) end)
+        if code == 0 and config.sound ~= false then pcall(playConfirmation) end
+        timer = hs.timer.doAfter(code == 0 and (config.duration or 1.5) or 3, function() dismiss(0.12) end)
     end
-    return hs.hotkey.bind({"cmd","shift"}, "a", function()
+    return hs.hotkey.bind({"cmd","shift"}, (config.ocrKey or "A"):lower(), function()
         if task then return end
         dismiss(0)
         task = hs.task.new(executable, done, {})
@@ -45,5 +46,5 @@ return function(hs, executable)
             task = nil
             hs.alert.show("无法启动 OCR，请重新构建", 1.5)
         end
-    end)
+    end), function() return task ~= nil end
 end
