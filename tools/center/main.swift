@@ -9,8 +9,8 @@ final class SettingsWindow: NSWindow {
             switch event.charactersIgnoringModifiers {
             case "w": performClose(nil)
             case "m": performMiniaturize(nil)
-            case "s": web.evaluateJavaScript("if (!dialog.open) save()")
-            case "f": web.evaluateJavaScript("if (!dialog.open) { search.focus(); search.select() }")
+            case "s": web.evaluateJavaScript("if (!document.querySelector('dialog[open]')) save()")
+            case "f": web.evaluateJavaScript("if (!document.querySelector('dialog[open]')) { search.focus(); search.select() }")
             default: return super.performKeyEquivalent(with: event)
             }
             return true
@@ -111,9 +111,13 @@ final class Center: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         guard let item = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
               let action = item["action"] as? String else { return }
         switch action {
-        case "focus": focus()
+        case "focus":
+            focus()
+            if (item["value"] as? [String: Any])?["page"] as? Int == 9 {
+                web.evaluateJavaScript("openNative()")
+            }
         case "close": window.close()
-        case "warn", "updateStatus", "saved":
+        case "nativeResult", "warn", "updateStatus", "saved":
             web.callAsyncJavaScript("window[method](value)",
                 arguments: ["method": action, "value": item["value"] ?? ""],
                 in: nil, in: .page, completionHandler: nil)

@@ -6,7 +6,6 @@ local defaults = {
     mouse3Click="native", mouse4Click="cmd+v", mouse5Click="ocr",
     mouse3Double="none", mouse4Double="none", mouse5Double="none",
     mouse3Hold="none", mouse4Hold="none", mouse5Hold="ctrl+a",
-    startPage="overview", smooth=true,
     finderZoom=config.finderZoom ~= false, finderModifier="ctrl", finderStep=12, reverse=false,
     ocr=true, ocrKey="A", sound=true, duration=1.5,
     sources=true, firstKey=1, brightness=true, brightnessStep=5, volume=true,
@@ -14,7 +13,7 @@ local defaults = {
     dockGap=not not config.dockGap, dockAnchor=not not config.dockAnchor,
 }
 local options = {
-    mouseSpeed={1,2,3}, startPage={"overview","shortcuts","settings"},
+    mouseSpeed={1,2,3},
     finderModifier={"ctrl","alt"}, finderStep={4,8,12,16,20,24}, ocrKey={"A","R","T","X","Z"},
     duration={0.8,1.5,2,3}, firstKey={1,5}, brightnessStep={5,10,15,20},
 }
@@ -60,7 +59,7 @@ local function save(nextValues)
     return true
 end
 -- Only fields read on demand can change without rebuilding bindings.
-local live = {startPage=true, smooth=true, sound=true, duration=true, finderStep=true,
+local live = {sound=true, duration=true, finderStep=true,
     reverse=true, brightnessStep=true, sources=true, volume=true, brightness=true}
 local function apply(changes)
     if not save(changes) then return false end

@@ -1,5 +1,6 @@
 local root, prefs = ...
 local center = {}
+local native = assert(loadfile(root.."/modules/air-native.lua"))(hs)
 local function snapshot()
     local diag, monitor = redmiDiagnostics(), airMonitorStatus()
     local gap = redmiDockGapStatus and redmiDockGapStatus()
@@ -27,6 +28,10 @@ local function receive(data)
     if data.action=="ready" then
         center.openMS=(hs.timer.absoluteTime()-center.started)/1e6
         return
+    end
+    if data.action=="native" then
+        local message=native.handle(data)
+        return reply("nativeResult",{prefs=native.snapshot(),message=message})
     end
     if data.action=="refresh" then return reply("updateStatus",snapshot()) end
     if data.action~="save" then return end
@@ -56,14 +61,14 @@ end
 
 function center.open(resume)
     if center.reloadPending then return end
-    if center.task and center.task:isRunning() then return reply("focus") end
+    if center.task and center.task:isRunning() then return reply("focus",resume) end
     center.started=hs.timer.absoluteTime()
     center.openMS=nil
     local path=root.."/.state/Hammerspoon 功能中心"
     if not hs.fs.attributes(path) then
         return hs.alert.show("请先构建功能中心：tools/center/build.sh")
     end
-    local payload = {values=prefs.values,defaults=prefs.defaults,options=prefs.options,status=snapshot(),resume=resume}
+    local payload = {values=prefs.values,defaults=prefs.defaults,options=prefs.options,native=native.snapshot(),status=snapshot(),resume=resume}
     local buffer=""
     local task
     local function output(sender,chunk)

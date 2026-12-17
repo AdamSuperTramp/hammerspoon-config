@@ -7,7 +7,8 @@
 @end
 #import <LuaSkin/LuaSkin.h>
 
-@interface AirCenterMenu : NSObject
+@interface AirCenterMenu : NSObject <NSMenuDelegate>
+@property(nonatomic, strong) NSMutableArray<NSMenuItem *> *hiddenItems;
 @property(nonatomic, strong) NSMenuItem *statusEntry;
 @property(nonatomic, strong) NSMenuItem *appEntry;
 @property(nonatomic, strong) NSMenuItem *preferences;
@@ -21,13 +22,20 @@
     lua_State *L = skin.L;
     int top = lua_gettop(L);
     lua_getglobal(L, "showAirCenter");
-    if (lua_isfunction(L, -1) && ![skin protectedCallAndTraceback:0 nresults:0]) {
+    int nargs = 0;
+    if (sender == self) {
+        lua_newtable(L);
+        lua_pushinteger(L, 9);
+        lua_setfield(L, -2, "page");
+        nargs = 1;
+    }
+    if (lua_isfunction(L, -1-nargs) && ![skin protectedCallAndTraceback:nargs nresults:0]) {
         NSLog(@"Air settings: %s", lua_tostring(L, -1));
     }
     lua_settop(L, top);
 }
 - (NSMenuItem *)insertIn:(NSMenu *)menu at:(NSInteger)index {
-    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"功能设置…"
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"功能中心…"
         action:@selector(openCenter:) keyEquivalent:@","];
     item.target = self;
     item.keyEquivalentModifierMask = NSEventModifierFlagCommand;
@@ -39,7 +47,7 @@
         @"Reload Config": @"重新加载配置",
         @"Open Config": @"打开配置文件",
         @"Console...": @"控制台…",
-        @"Preferences...": @"Hammerspoon 偏好设置…",
+        @"Preferences...": @"原生偏好设置…",
         @"About Hammerspoon": @"关于 Hammerspoon",
         @"Check for Updates...": @"检查更新…",
         @"Quit Hammerspoon": @"退出 Hammerspoon"
@@ -53,7 +61,44 @@
         }
     }
 }
+// Only handle clicks on the existing Hammerspoon menu, including after icon recreation.
+- (void)menuWillOpen:(NSMenu *)menu {
+    // macOS can deliver a status-menu request as a system event. Sample only
+    // during opening. Keyboard, Control-click and ambiguous requests keep the menu.
+    NSEvent *event = NSApp.currentEvent;
+    NSUInteger buttons = NSEvent.pressedMouseButtons;
+    // A quick release can leave only a tracking event when AppKit starts the menu.
+    BOOL tracking = event.type == NSEventTypeMouseEntered || event.type == NSEventTypeMouseExited ||
+                    event.type == NSEventTypeMouseMoved;
+    BOOL quickLeft = !buttons && (event.type == NSEventTypeLeftMouseDown ||
+        event.type == NSEventTypeLeftMouseUp ||
+        (tracking && NSProcessInfo.processInfo.systemUptime - event.timestamp < 0.35));
+    if ((buttons == 1 || quickLeft) && !(NSEvent.modifierFlags & NSEventModifierFlagControl)) {
+        [menu cancelTrackingWithoutAnimation];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self.statusEntry.menu == menu) [self openCenter:self];
+        });
+    }
+}
+- (void)installShortcutMenu:(NSMenu *)menu {
+    if (menu.delegate) return;
+    self.hiddenItems = [NSMutableArray array];
+    BOOL separator = NO;
+    for (NSMenuItem *item in menu.itemArray) {
+        if (item.hidden) continue;
+        if ([item.title isEqual:@"打开配置文件"] || [item.title isEqual:@"关于 Hammerspoon"] ||
+            [item.title isEqual:@"检查更新…"] || (item.separatorItem && separator)) {
+            item.hidden = YES;
+            [self.hiddenItems addObject:item];
+        } else {
+            separator = item.separatorItem;
+        }
+    }
+    menu.delegate = self;
+}
 - (void)remove {
+    if (self.statusEntry.menu.delegate == self) self.statusEntry.menu.delegate = nil;
+    for (NSMenuItem *item in self.hiddenItems) item.hidden = NO;
     for (NSMenuItem *item in self.translated) {
         NSString *original = [self.labels allKeysForObject:item.title].firstObject;
         if (original) item.title = original;
@@ -64,6 +109,11 @@
         self.preferences.keyEquivalent = @",";
 }
 @end
+
+static int quitApp(lua_State *L) {
+    dispatch_async(dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
+    return 0;
+}
 
 static int cleanup(lua_State *L) {
     void **ref = lua_touserdata(L, 1);
@@ -108,9 +158,14 @@ int luaopen_air_menu(lua_State *L) {
     owner.appEntry = [owner insertIn:app at:index];
     [owner localize:status];
     owner.statusEntry = [owner insertIn:status at:0];
+    [owner installShortcutMenu:status];
     void **ref = lua_newuserdatauv(L, sizeof(void *), 0);
     *ref = (__bridge_retained void *)owner;
     lua_newtable(L);
+    lua_newtable(L);
+    lua_pushcfunction(L, quitApp);
+    lua_setfield(L, -2, "quit");
+    lua_setfield(L, -2, "__index");
     lua_pushcfunction(L, cleanup);
     lua_setfield(L, -2, "__gc");
     lua_setmetatable(L, -2);

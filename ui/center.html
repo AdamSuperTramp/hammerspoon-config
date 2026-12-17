@@ -128,6 +128,12 @@ nav button.active,nav button.active:hover{color:white;background:var(--blue)}
  #list .health{grid-template-columns:1fr}
  .health .row:nth-child(2){border-top:1px solid var(--line)}
 }
+#list .native section{margin-bottom:6px}
+.native .line{min-height:41px;flex-wrap:wrap;gap:6px}
+.native .actions{display:flex;gap:8px;flex-wrap:wrap;padding:3px 0 8px}
+.native .bottom{justify-content:space-between;margin-top:16px}
+.native .right{flex-wrap:wrap}
+#resetGroup{margin-top:20px}
 </style>
 <aside><strong>MacBook Air</strong>
 <input id="search" type="search" placeholder="搜索功能或快捷键" aria-label="搜索功能或快捷键">
@@ -143,6 +149,8 @@ nav button.active,nav button.active:hover{color:white;background:var(--blue)}
 <div id="tip" role="tooltip" hidden></div>
 <dialog><b>要保存更改吗？</b><p>直接关闭会丢失本次未保存的设置。</p>
 <div class="right"><button id="discard">不保存</button><button id="cancel" autofocus>取消</button><button id="commit" class="active">保存并关闭</button></div></dialog>
+<dialog id="confirmQuit"><b>退出 Hammerspoon？</b><p>快捷键和自动化会停止，重新打开 Hammerspoon 后恢复。</p>
+<form method="dialog" class="right"><button autofocus>取消</button><button value="quit">退出</button></form></dialog>
 <dialog id="combo"><b>自定义快捷键</b><div class="row" id="mods"></div>
 <div class="row">按键<select id="letter"></select></div>
 <div class="right"><button id="back">取消</button><button class="active" id="use">确定</button></div></dialog>
@@ -152,7 +160,7 @@ const model=__INITIAL__
 const $=s=>document.querySelector(s)
 const list=$('#list'), search=$('#search'), tip=$('#tip'), dialog=$('dialog')
 const post=(action,extra={})=>window.webkit.messageHandlers.settingsCenter.postMessage({action,...extra})
-const names=['功能总览','快捷键速查','效率工具','Mac Mouse Fix','显示器','音频','窗口与 Dock','电源与唤醒','运行状态','通用设置']
+const names=['功能总览','快捷键速查','效率工具','Mac Mouse Fix','显示器','音频','窗口与 Dock','电源与唤醒','运行状态','Hammerspoon']
 const icons=['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
 'M2 5h20v14H2z M6 9h.5m3 0h.5m3 0h.5m3 0h.5M6 12h.5m3 0h.5m3 0h.5m3 0h.5M8 15h8',
 'M14 2L4 14h7l-1 8 10-12h-7z','M5 9a7 7 0 0 1 14 0v6a7 7 0 0 1-14 0z M12 2v7',
@@ -162,7 +170,7 @@ const icons=['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
 const icon=i=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+icons[i]+'"/></svg>'
 $('nav').innerHTML=names.map((n,i)=>(i===2?'<small>功能设置</small>':i===8?'<small>系统</small>':'')+
   '<button data-page="'+i+'">'+icon(i)+n+'</button>').join('')
-let v={...model.values}, s=model.status, page=model.resume?.page??['overview','shortcuts','settings'].indexOf(v.startPage)
+let v={...model.values}, s=model.status, page=model.resume?.page??0
 let filter=model.resume?.filter||0, saving=false, toastTimer
 const buttons=['中键','侧键 4','侧键 5'], gestures={Click:'单击',Double:'双击',Hold:'长按'}
 const mouseKeys=buttons.flatMap((_,i)=>Object.keys(gestures).map(g=>'mouse'+(i+3)+g))
@@ -204,7 +212,6 @@ function mouseMappings(){
 const fields={
   mouseSpeed:['滚轮速度',x=>['','慢','中','快'][x]],mouseReverse:['反转滚轮方向'],
   mouseHorizontal:['Shift 横向滚动'],mouseZoom:['Control 缩放网页、图片和 PDF'],
-  startPage:['默认打开',x=>({overview:'功能总览',shortcuts:'快捷键速查',settings:'功能设置'})[x]],smooth:['设置页滚动动画'],
   ocrKey:['快捷键',x=>'⇧ ⌘ '+x],duration:['提示时长',x=>x+' 秒'],sound:['提示音'],
   finderModifier:['修饰键',x=>x==='ctrl'?'⌃ Control':'⌥ Option'],finderStep:['缩放幅度',x=>x+' px'],reverse:['反向缩放'],
   brightnessStep:['调节幅度',x=>x+'%'],firstKey:['快捷键组',x=>'⌃ '+x+' – '+(x+3)]
@@ -356,13 +363,45 @@ function moveTo(group,id){
  const anchor=target===first?container:target
  const inset=anchor===container?0:container.querySelector('h2').offsetHeight
  const top=anchor.getBoundingClientRect().top-list.getBoundingClientRect().top+list.scrollTop-inset
- const smooth=v.smooth&&!matchMedia('(prefers-reduced-motion: reduce)').matches
+ const smooth=!matchMedia('(prefers-reduced-motion: reduce)').matches
  list.scrollTo({top,behavior:smooth?'smooth':'instant'})
  if(id){
    target.classList.add('flash')
    setTimeout(()=>target.classList.remove('flash'),1450)
  }
 }
+function nativePage(){
+ const n=model.native||{}
+ const button=(key,title)=>`<button data-command="${key}">${title}</button>`
+ const row=(title,right)=>`<div class="line">${title}<div class="right">${right}</div></div>`
+ const pref=(key,title,extra='')=>row(title,extra+(typeof n[key]==='boolean'
+   ?`<input type="checkbox" role="switch" aria-label="${title}" data-native="${key}" ${n[key]?'checked':''}>`
+   :state('不可用')))
+ return '<div class="native"><h2>常用操作</h2><div class="actions">'+
+   button('reload','重新加载配置')+button('config','打开配置文件')+button('console','控制台…')+'</div>'+
+   '<h2>启动与显示</h2>'+panel(pref('login','登录时自动启动')+pref('dock','显示 Dock 图标')+pref('menu','显示菜单栏图标'))+
+   '<h2>权限与诊断</h2>'+panel(row('辅助功能',n.accessibility?ok('已授权'):button('access','打开系统设置…'))+
+     pref('consoleTop','控制台窗口置顶')+pref('crash','发送崩溃报告','<small>重启后生效</small>'))+
+   '<h2>版本与更新</h2>'+panel(pref('updates','自动检查更新',n.updates==null?'':button('check','检查更新…'))+
+     row('当前版本 '+String(n.version||'').replace(/[^a-zA-Z0-9. -]/g,''),button('about','关于…')+button('privacy','隐私政策 ↗')))+
+   '<div class="actions bottom">'+button('preferences','原生偏好设置…')+button('quit','退出 Hammerspoon')+'</div></div>'
+}
+function nativeResult(result){
+ model.native=result.prefs
+ if(page===9&&!search.value)render()
+ if(result.message)notify(result.message)
+}
+function openNative(){
+ if(!document.querySelector('dialog[open]'))navigate(9)
+}
+function runCommand(key){
+ if((key==='quit'||key==='reload')&&(saving||changes().length)){
+   return notify('请先保存或撤销更改')
+ }
+ post('native',{key})
+}
+$('#confirmQuit').onclose=e=>{if(e.target.returnValue==='quit')runCommand('quit')}
+window.addEventListener('focus',()=>{if(page===9)runCommand('read')})
 function render(keep=true){
  hideTip()
  const offset=keep?list.scrollTop:0
@@ -375,7 +414,7 @@ function render(keep=true){
  if(q){
    title='搜索结果'
    const found=all.filter(f=>matches(f,q))
-   const extras=[0,1,8,9].filter(i=>normalize(names[i]+(['功能中心','键盘','设备状态 USB','默认打开 平滑滚动 设置页滚动动画 恢复默认'][[0,1,8,9].indexOf(i)])).includes(q))
+   const extras=[0,1,8,9].filter(i=>normalize(names[i]+(['功能中心 恢复默认 重置','键盘','设备状态 USB','锤子 原生偏好设置 登录时自动启动 显示 Dock 图标 菜单栏图标 控制台置顶 辅助功能 发送崩溃报告 检查更新 打开配置文件 重新加载配置 退出 关于 隐私政策'][[0,1,8,9].indexOf(i)])).includes(q))
    summary=`找到 ${found.length+extras.length} 项 · 点击定位`
    const rows=found.map(compact).join('')+extras.map(i=>`<div class="line"><button class="jump" data-page="${i}">${icon(i)}${names[i]}<span class="trigger">›</span></button></div>`).join('')
    html=rows?panel(rows):empty('没有匹配项，请换个关键词')
@@ -385,6 +424,10 @@ function render(keep=true){
    if(problems)summary+=` · ${problems} 项异常`
    const rows=all.filter(f=>!filter||v[f.id]===(filter===1)).map(compact).join('')
    html=rows?panel(rows):empty(filter===2?'所有功能均已开启':'当前没有已开启的功能')
+   if(!filter)html+='<div id="resetGroup">'+panel(`<article><div class="row"><b>自定义功能</b>
+    <div class="right">
+    <button id="reset" ${nonDefault(Object.keys(v))?'':'disabled'}>全部恢复默认</button></div></div>
+    <p>仅重置本机自定义功能，保留 Hammerspoon 原生偏好。</p></article>`)+'</div>'
  }else if(page===1){
    summary='⌃ Control　⌥ Option　⇧ Shift　⌘ Command'
    html=shortcuts(all)
@@ -396,10 +439,7 @@ function render(keep=true){
    summary='仅在打开窗口或手动刷新时读取本机状态'
    html=health(all)
  }else{
-   summary='仅保存在这台 Mac 上'
-   html='<h2>功能中心</h2>'+panel(control('startPage')+control('smooth'))+
-    '<h2>重置</h2>'+panel(`<article><div class="row"><b>所有功能与偏好</b><button id="reset" ${nonDefault(Object.keys(v))?'':'disabled'}>全部恢复默认</button></div>
-    <p>保存前可撤销。</p></article>`)
+   html=nativePage()
  }
  $('h1').textContent=title
  $('#summary').textContent=summary
@@ -431,6 +471,7 @@ function navigate(i,id){
  const same=settings()&&i>=2&&i<=7
  search.value=''
  page=i
+ if(i===9)runCommand('read')
  if(!same)render(false)
  if(settings())moveTo(i,id)
 }
@@ -523,6 +564,13 @@ document.addEventListener('click',e=>{
    return
  }
  hideTip()
+ const cmd=e.target.closest('[data-command]')?.dataset.command
+ if(cmd==='quit'){
+   const dialog=$('#confirmQuit')
+   dialog.returnValue=''
+   return dialog.showModal()
+ }
+ if(cmd)return runCommand(cmd)
  const target=e.target.closest('[data-page],[data-go],[data-restore],#reset,.tabs button')
  if(!target)return
  const d=target.dataset
@@ -537,6 +585,10 @@ document.addEventListener('click',e=>{
 })
 list.onchange=e=>{
  const el=e.target,k=el.dataset.key
+ if(el.dataset.native){
+   el.disabled=true
+   return post('native',{key:el.dataset.native,value:el.checked})
+ }
  if(el.dataset.button){
    const id=el.dataset.button
    if(el.value==='custom'){el.value=v[id];customize(id)}
@@ -554,7 +606,7 @@ list.onscroll=()=>{
 window.onresize=()=>{hideTip();syncAnchor()}
 search.oninput=()=>{render(false);if(settings())moveTo(page)}
 document.onkeydown=e=>{
- if(dialog.open||combo.open||saving)return
+ if(document.querySelector('dialog[open]')||saving)return
  if(e.metaKey&&e.key.toLowerCase()==='w'){e.preventDefault();requestClose()}
  if(e.metaKey&&e.key.toLowerCase()==='s'){e.preventDefault();save()}
  if(e.metaKey&&e.key.toLowerCase()==='f'){e.preventDefault();search.focus();search.select()}
@@ -567,6 +619,6 @@ document.onkeydown=e=>{
  }
 }
 render()
-if(model.resume){list.scrollTop=model.resume.offset;notify('已保存并应用')}
+if(model.resume?.at){list.scrollTop=model.resume.offset;notify('已保存并应用')}
 </script>
 </html>
