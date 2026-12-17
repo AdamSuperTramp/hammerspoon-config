@@ -13,7 +13,7 @@ if config.profile then
     if config.profile == "macbook" then
         prefs = assert(loadfile(root .. "/core/air-settings.lua"))(config)
         assert(config.audioUID and config.audioUID ~= "", "Set audioUID")
-        assert(config.subnet and config.subnet:match("^%d%d?%d?%.%d%d?%d?%.%d%d?%d?$"), "Set trusted /24 prefix")
+        check(config.controller .. "/usb_source.py")
         check(config.controller .. "/usb_wake.py")
         check(config.controller .. "/usb_brightness.py")
     end

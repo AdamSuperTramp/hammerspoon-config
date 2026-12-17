@@ -91,10 +91,10 @@ attach(false); expect(14,"speaker-unplug"); attach(true); expect(15,"wake")
 tasks[15].done(0,"awake","start=40ms check=250ms"); assert(env.redmiSpeakerEvents[#env.redmiSpeakerEvents]:find("check=250ms")); tasks[14].done(0,"speaker=on",""); expect(16,"wake")
 tasks[16].done(0,"woke","")
 assert(switches==0, "headphones must be preserved")
-local function key(name, flags)
+local function key(name, flags, repeated)
     return tap({
         getType=function() return hs.eventtap.event.types.systemDefined end,
-        systemKey=function() return {key=name,down=true} end,
+        systemKey=function() return {key=name,down=true,["repeat"]=repeated} end,
         getFlags=function() return flags or {} end,
     })
 end
@@ -104,10 +104,10 @@ external=false; screen(); external=true; screen()
 assert(switches==1)
 assert(not timers[0.3], "screen attach must not start an ADB warmup")
 assert(key("SOUND_UP"))
-assert(tasks[17].args[3]=="volume-target")
--- Device removed while discovery was pending: no HTTP request.
+assert(tasks[17].args[3]=="volume-up")
+-- An unplugged USB write must not be retried.
 attach(false)
-tasks[17].done(0,"192.0.2.101","")
+tasks[17].done(1,"","disconnected")
 expect(18,"speaker-unplug")
 assert(not key("SOUND_UP") and not key("MUTE"))
 -- An assertion that arrived after unplugging must not arm USB retries.
@@ -120,28 +120,29 @@ attach(true)
 tasks[#tasks].done(0,"awake","")
 local function volume(keyName, code, body)
     assert(key(keyName))
-    local discovery=tasks[#tasks]
-    assert(discovery.args[3]=="volume-target")
-    discovery.done(0,"192.0.2.101","")
     local write=tasks[#tasks]
-    assert(write.path=="/usr/bin/curl")
+    assert(write.path=="/opt/homebrew/bin/python3" and write.args[2]=="/fake/usb_source.py")
+    assert(write.args[3]==(keyName=="SOUND_UP" and "volume-up" or "volume-down"))
+    assert(tonumber(write.args[4])==now)
     write.done(code,body,"")
     write.done(code,body,"")
 end
 volume("SOUND_UP",0,'{"msg":"failed"}')
 volume("SOUND_DOWN",28,"")
 assert(#signals==0)
-volume("SOUND_DOWN",0,'{"msg":"success"}')
+volume("SOUND_DOWN",0,'volume=changed')
 assert(#signals==1 and signals[1][1]=="org.example.panel.volumeChanged"
     and signals[1][2]=="org.hammerspoon.Hammerspoon" and signals[1][3]==0)
 ipcUnavailable=true
-volume("SOUND_UP",0,'{"msg":"success"}')
+volume("SOUND_UP",0,'volume=changed')
 ipcUnavailable=false
-volume("SOUND_UP",0,'{"msg":"success"}')
+volume("SOUND_UP",0,'volume=changed')
 assert(#signals==2, "failed IPC must not stall volume queue")
 tasks[18].done(0,"speaker=usb-present","")
+local beforeMute=#tasks
+assert(key("MUTE",nil,true) and #tasks==beforeMute)
 assert(key("MUTE"))
-assert(tasks[#tasks].args[3]=="mute")
+assert(tasks[#tasks].args[2]=="/fake/usb_source.py" and tasks[#tasks].args[3]=="mute")
 tasks[#tasks].done(0,"mute=toggled","")
 assert(#signals==3, "confirmed F10 must refresh Status Trio")
 assert(key("MUTE"))
@@ -184,7 +185,7 @@ for _, modifier in ipairs({"shift","alt","cmd"}) do
 end
 assert(not raw("4",false,{ctrl=true,fn=true}) and #tasks==count)
 assert(raw("1", true) and #tasks==count, "source repeats must stay suppressed")
-assert(raw("4",false) and tasks[#tasks].args[3]=="home")
+assert(raw("4",false) and tasks[#tasks].args[2]=="/fake/usb_source.py" and tasks[#tasks].args[3]=="home")
 tasks[#tasks].done(0,"home=requested","")
 assert(key("BRIGHTNESS_UP",{ctrl=true,fn=true}) and tasks[#tasks].args[2]=="brightness-up")
 tasks[#tasks].done(0,"brightness=45","")

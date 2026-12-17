@@ -146,17 +146,18 @@ runNextMonitorCommand = function()
         monitorQueue = {}
         return
     end
-    local executable = MONITOR_DISCOVER
-    local args = {"--quick", "--require-usb", command}
+    local executable, args = "/opt/homebrew/bin/python3"
     if command:match("^brightness%-") then
-        executable = "/opt/homebrew/bin/python3"
         args = {config.controller .. "/usb_brightness.py", command}
-    end
-    if command == "speaker-unplug" then
+    elseif command == "speaker-unplug" then
+        executable = MONITOR_DISCOVER
         args = {"--warmup", command, tostring(request.queuedAt)}
     elseif command:match("^speaker%-") then
-        -- Use the existing no-scan discovery path. Never replay a late close.
+        executable = MONITOR_DISCOVER
         args = {"--warmup", "--require-usb", command, tostring(request.queuedAt)}
+    else
+        args = {"-B", config.controller .. "/usb_source.py", command}
+        if command == "mute" then table.insert(args, tostring(request.queuedAt)) end
     end
     if request.steps then table.insert(args, tostring(request.steps)) end
     monitorBusy = true
@@ -222,8 +223,8 @@ local function runMonitorCommand(command)
     runNextMonitorCommand()
 end
 
-local runVolumeCommand = assert(loadfile(root .. "/integrations/volume.lua"))(
-    hs, config.subnet, MONITOR_DISCOVER, runTask, note, trim, showControlError, shortcutAllowed, notify)
+local runVolumeCommand, clearVolumeQueue = assert(loadfile(root .. "/integrations/volume.lua"))(
+    hs, config.controller, runTask, note, trim, showControlError, shortcutAllowed, notify)
 
 -- A USB wake is one-way and independent of any outstanding Mi Home response.
 -- Keep only the latest physical event. Retry only before any possible write.
@@ -400,7 +401,7 @@ if TRACK_LID or AUTO_MONITOR_AUDIO then
             cancelLight()
             recordSpeaker("USB removed")
             monitorQueue = {}
-            volumeQueue = {}
+            clearVolumeQueue()
             if AUTO_SPEAKER_MODE then runMonitorCommand("speaker-unplug") end
             windowEvent("usb")
         end
@@ -469,6 +470,7 @@ redmiMediaKeyTap = hs.eventtap.new(
             end
             if not command then return false end
             if not shortcutAllowed(command) then return false end
+            if command == "mute" and key["repeat"] then return true end
             if command == "volume-up" or command == "volume-down" then
                 runVolumeCommand(command)
             else

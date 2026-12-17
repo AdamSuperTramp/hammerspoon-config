@@ -1,5 +1,4 @@
-local hs, subnet, MONITOR_DISCOVER, runTask, note, trim, showControlError, shortcutAllowed, notify = ...
-local target = "^" .. subnet:gsub("%.", "%%.") .. "%.(%d%d?%d?)$"
+local hs, controller, runTask, note, trim, showControlError, shortcutAllowed, notify = ...
 -- Volume has its own bounded queue, so slow brightness reads never block it.
 local volumeQueue = {}
 local volumeBusy = false
@@ -24,33 +23,13 @@ runNextVolumeCommand = function()
     end
     if not request.initial and not shortcutAllowed(request.command) then volumeQueue = {}; return end
     volumeBusy = true
-    runTask("volume-target", MONITOR_DISCOVER, {"--quick", "--require-usb", "volume-target"}, 3, function(code, ip, err)
-        ip, err = trim(ip), trim(err)
-        local octet = tonumber(ip:match(target) or "")
-        if code ~= 0 or not octet or octet < 1 or octet > 254 then
-            return finishVolume(err ~= "" and err or "无法确认显示器地址")
+    local args = {"-B", controller .. "/usb_source.py", request.command, tostring(request.queuedAt)}
+    runTask(request.command, "/opt/homebrew/bin/python3", args, 4, function(code, body)
+        if code ~= 0 or trim(body) ~= "volume=changed" then
+            return finishVolume("Redmi USB 音量控制失败")
         end
-        -- Recheck immediately before the one HTTP write, including after
-        -- a cold ADB reconnect. Never send stale volume changes or retry.
-        if not shortcutAllowed(request.command) or
-            hs.timer.secondsSinceEpoch() - request.queuedAt > 1.5 then
-            note(request.command, "stale-or-disconnected")
-            volumeQueue = {}
-            return finishVolume()
-        end
-        local key = request.command == "volume-up" and "volumeup" or "volumedown"
-        local url = "http://" .. ip .. ":6095/controller?action=keyevent&keycode=" .. key
-        runTask(request.command, "/usr/bin/curl", {"-q", "--noproxy", "*", "-fsS", "--max-time", "2", url}, 3,
-            function(status, body)
-                if status ~= 0 or not body:find('"msg":"success"', 1, true) then
-                    if status == 0 then note(request.command, "http-unconfirmed") end
-                    return finishVolume("Redmi 音量控制失败")
-                end
-                finishVolume()
-                -- Release the write queue first. A missing receiver or IPC failure
-                -- must never interfere with playback or replay the volume key.
-                notify("volumeChanged")
-            end)
+        finishVolume()
+        notify("volumeChanged")
     end)
 end
 
@@ -64,4 +43,4 @@ local function runVolumeCommand(command)
     runNextVolumeCommand()
 end
 
-return runVolumeCommand
+return runVolumeCommand, function() volumeQueue = {} end
