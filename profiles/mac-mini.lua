@@ -6,6 +6,7 @@ function redmiDiagnostics()
     return status(redmiMediaKeyTap)
 end
 
+local notify = assert(loadfile(root .. "/integrations/status-trio.lua"))(hs, config.trioPrefix)
 local AUTO_INPUT_WAKE = config.inputWake
 local displayNamePatterns = {
     "mi monitor",
@@ -20,6 +21,7 @@ local function isTVAudioSelected()
         return false
     end
 
+    if config.hdmiAudioUID then return device:uid() == config.hdmiAudioUID end
     local name = string.lower(device:name() or "")
     for _, pattern in ipairs(displayNamePatterns) do
         if string.find(name, pattern, 1, true) then
@@ -51,7 +53,10 @@ runNextMonitorCommand = function()
     runTask(command, MONITOR_DISCOVER, args, 20, function(exitCode, stdOut, stdErr)
         monitorBusy = false
         if exitCode == 0 then
-            showMonitorResult(trim(stdOut))
+            local result = trim(stdOut)
+            showMonitorResult(result)
+            if result:match("brightness=%d+") then notify("brightnessChanged") end
+            if command == "mute" and result == "mute=toggled" then notify("volumeChanged") end
             runNextMonitorCommand()
         else
             -- Never execute old queued actions after an outage or ambiguous failure.
@@ -97,6 +102,7 @@ runNextVolumeCommand = function()
     runTask(command, MONITOR_DISCOVER, args, 6, function(exitCode, stdOut, stdErr)
         volumeBusy = false
         if exitCode == 0 then
+            notify("volumeChanged")
             runNextVolumeCommand()
         else
             volumeQueue = {}

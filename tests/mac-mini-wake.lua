@@ -3,10 +3,12 @@ local clock, callback, tasks, watched = 100, nil, {}, {}
 local event = hs.eventtap.event
 local audio,reads="Mi Monitor",0
 local timers, terminated = {}, 0
+local notices = {}
 local mock = {
+    distributednotifications={post=function(name) table.insert(notices, name) end},
     audiodevice={defaultOutputDevice=function()
         reads=reads+1
-        return {name=function() return audio end}
+        return {name=function() return audio end,uid=function() return audio=="Mi Monitor" and "hdmi" or "other" end}
     end},
     configdir=hs.configdir, keycodes=hs.keycodes, fs=hs.fs,
     timer={secondsSinceEpoch=function() return clock end, doAfter=function(delay,cb)
@@ -30,7 +32,7 @@ local mock = {
 local env={assert=assert,loadfile=loadfile,hs=mock,os=os,dofile=dofile,require=function() end, ipairs=ipairs, tostring=tostring,
     math=math, table=table, string=string}
 env._G=env
-assert(loadfile(root.."/profiles/mac-mini.lua","t",env))(root, {audioUID="test", subnet="192.0.2", controller="/fake", autoAudio=true, speakerMode=true, dockGap=true, dockAnchor=true, inputWake=true})
+assert(loadfile(root.."/profiles/mac-mini.lua","t",env))(root, {hdmiAudioUID="hdmi",trioPrefix="test.",audioUID="test", subnet="192.0.2", controller="/fake", autoAudio=true, speakerMode=true, dockGap=true, dockAnchor=true, inputWake=true})
 local function press(kind,pid,repeatKey,state,ctrlKey,flags)
     return callback({
         getType=function() return event.types[kind] end,
@@ -85,8 +87,9 @@ end
 assert(not media("PLAY") and reads==0)
 assert(media("SOUND_UP") and reads==1 and tasks[8].args[2]=="volume-up")
 assert(media("SOUND_DOWN") and reads==2)
-audio="Headphones"
+audio="Xiaomi Headphones"
 tasks[8].done(0,"","")
+assert(#notices==1 and notices[1]=="test.volumeChanged")
 assert(reads==3 and #tasks==8 and not media("MUTE"))
 assert(media("BRIGHTNESS_UP",true) and tasks[9].args[2]=="brightness-up")
 assert(media("BRIGHTNESS_UP",true) and #tasks==9)
