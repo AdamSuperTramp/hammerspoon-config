@@ -59,7 +59,7 @@ function center.open(resume)
     if center.task and center.task:isRunning() then return reply("focus") end
     center.started=hs.timer.absoluteTime()
     center.openMS=nil
-    local path=root.."/.state/air-center"
+    local path=root.."/.state/Hammerspoon 功能中心"
     if not hs.fs.attributes(path) then
         return hs.alert.show("请先构建功能中心：tools/center/build.sh")
     end

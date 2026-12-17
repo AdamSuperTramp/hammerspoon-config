@@ -8,6 +8,7 @@ final class SettingsWindow: NSWindow {
            let web = contentView as? WKWebView {
             switch event.charactersIgnoringModifiers {
             case "w": performClose(nil)
+            case "m": performMiniaturize(nil)
             case "s": web.evaluateJavaScript("if (!dialog.open) save()")
             case "f": web.evaluateJavaScript("if (!dialog.open) { search.focus(); search.select() }")
             default: return super.performKeyEquivalent(with: event)
@@ -19,7 +20,7 @@ final class SettingsWindow: NSWindow {
 }
 
 // One short-lived window. Only the parent task's pipes carry preferences.
-final class Center: NSObject, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+final class Center: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     let window: NSWindow
     let web: WKWebView
 
@@ -29,7 +30,7 @@ final class Center: NSObject, NSWindowDelegate, WKNavigationDelegate, WKScriptMe
         let f = screen.visibleFrame
         let w = min(900, f.width - 32), h = min(660, f.height - 56)
         let rect = NSRect(x: f.midX-w/2, y: f.midY-h/2, width: w, height: h)
-        window = SettingsWindow(contentRect: rect, styleMask: [.titled, .closable, .resizable],
+        window = SettingsWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
@@ -44,7 +45,18 @@ final class Center: NSObject, NSWindowDelegate, WKNavigationDelegate, WKScriptMe
         window.isReleasedWhenClosed = false
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        focus()
+        return false
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if window.isMiniaturized { window.deminiaturize(nil) }
+    }
+
     func focus() {
+        if NSApp.isHidden { NSApp.unhide(nil) }
+        if window.isMiniaturized { window.deminiaturize(nil) }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(web)
@@ -79,7 +91,21 @@ final class Center: NSObject, NSWindowDelegate, WKNavigationDelegate, WKScriptMe
         return false
     }
 
-    func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
+    // Dock Quit and Command-Q must honor the same unsaved-changes dialog.
+    private var closing = false
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if closing { return .terminateNow }
+        focus()
+        window.performClose(nil)
+        return .terminateCancel
+    }
+
+    func finish() {
+        closing = true
+        NSApp.terminate(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) { finish() }
 
     func receive(_ line: String) {
         guard let item = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
@@ -100,22 +126,39 @@ guard CommandLine.arguments.count == 2, let initial = readLine(),
       let template = try? String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8)
 else { exit(1) }
 let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
+app.setActivationPolicy(.regular)
+if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "org.hammerspoon.Hammerspoon") {
+    app.applicationIconImage = NSWorkspace.shared.icon(forFile: url.path)
+}
 let center = Center()
-let menu = NSMenu()
-for (name, selector, key) in [("关闭", #selector(NSWindow.performClose(_:)), "w"),
-                             ("全选", #selector(NSText.selectAll(_:)), "a"),
+app.delegate = center
+let bar = NSMenu()
+func submenu(_ name: String) -> NSMenu {
+    let item = bar.addItem(withTitle: name, action: nil, keyEquivalent: "")
+    let menu = NSMenu(title: name)
+    item.submenu = menu
+    return menu
+}
+let applicationMenu = submenu("功能中心")
+applicationMenu.addItem(withTitle: "隐藏功能中心", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+applicationMenu.addItem(withTitle: "退出功能中心", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+let menu = submenu("编辑")
+for (name, selector, key) in [("全选", #selector(NSText.selectAll(_:)), "a"),
                              ("复制", #selector(NSText.copy(_:)), "c"),
                              ("粘贴", #selector(NSText.paste(_:)), "v"),
                              ("剪切", #selector(NSText.cut(_:)), "x")] {
     menu.addItem(withTitle: name, action: selector, keyEquivalent: key)
 }
-app.mainMenu = menu
+let windows = submenu("窗口")
+windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+windows.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+app.windowsMenu = windows
+app.mainMenu = bar
 center.web.loadHTMLString(template.replacingOccurrences(of: "__INITIAL__", with: initial), baseURL: nil)
 DispatchQueue.global(qos: .utility).async {
     while let line = readLine() {
         DispatchQueue.main.async { center.receive(line) }
     }
-    DispatchQueue.main.async { NSApp.terminate(nil) }
+    DispatchQueue.main.async { center.finish() }
 }
 app.run()
