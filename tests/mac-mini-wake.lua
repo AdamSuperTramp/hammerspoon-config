@@ -32,7 +32,7 @@ local mock = {
 local env={assert=assert,loadfile=loadfile,hs=mock,os=os,dofile=dofile,require=function() end, ipairs=ipairs, tostring=tostring,
     math=math, table=table, string=string}
 env._G=env
-assert(loadfile(root.."/profiles/mac-mini.lua","t",env))(root, {hdmiAudioUID="hdmi",trioPrefix="test.",audioUID="test", subnet="192.0.2", controller="/fake", autoAudio=true, speakerMode=true, dockGap=true, dockAnchor=true, inputWake=true})
+local profile=assert(loadfile(root.."/profiles/mac-mini.lua","t",env))(root, {hdmiAudioUID="hdmi",trioPrefix="test.",audioUID="test", subnet="192.0.2", controller="/fake", autoAudio=true, speakerMode=true, dockGap=true, dockAnchor=true, inputWake=true})
 local function press(kind,pid,repeatKey,state,ctrlKey,flags)
     return callback({
         getType=function() return event.types[kind] end,
@@ -132,4 +132,21 @@ assert(press("keyDown",0,0,0,"f2"))
 assert(press("keyDown",0,0,0,"f1"))
 tasks[14].done(0,"brightness=45","")
 assert(#tasks==14)
-return "PASS keys, mouse buttons, no movement/scroll, synthetic, repeats, coalescing"
+local function remappedButton(pid, state)
+    profile.mouseWake({
+        getType=function() return event.types.otherMouseDown end,
+        getProperty=function(_,p)
+            if p==event.properties.eventSourceUnixProcessID then return pid end
+            if p==event.properties.eventSourceStateID then return state end
+            return 0
+        end,
+    })
+end
+clock=clock+3
+local count=#tasks
+remappedButton(42,0)
+assert(#tasks==count)
+remappedButton(0,1)
+press("otherMouseDown")
+assert(#tasks==count+1 and tasks[#tasks].args[2]=="mini-input-wake")
+return "PASS keys, remapped mouse buttons, no movement/scroll, synthetic, repeats, coalescing"

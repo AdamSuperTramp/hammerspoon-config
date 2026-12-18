@@ -36,7 +36,7 @@ label{font-size:12px;gap:7px}
 select{padding:3px 5px}
 input[type=checkbox]{appearance:none;margin:0;border-radius:20px;width:32px;height:19px;background:var(--track);padding:2px;cursor:pointer}
 input[type=checkbox]:after{content:"";display:block;width:15px;height:15px;border-radius:50%;background:white;box-shadow:0 1px 3px #0003}
-input:checked,button.active,#save{background:var(--blue);color:white}
+input:checked,button.active{background:var(--blue);color:white}
 input[type=checkbox]:checked:after{transform:translateX(13px)}
 kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;background:var(--bg);font:500 12px -apple-system;padding:3px 7px;border-radius:5px;white-space:nowrap}
 .state{font-size:12px;color:var(--soft)}
@@ -135,7 +135,7 @@ nav button.active,nav button.active:hover{color:white;background:var(--blue)}
 .native .right{flex-wrap:wrap}
 #resetGroup{margin-top:20px}
 </style>
-<aside><strong>MacBook Air</strong>
+<aside><strong id="host">Hammerspoon</strong>
 <input id="search" type="search" placeholder="搜索功能或快捷键" aria-label="搜索功能或快捷键">
 <nav></nav>
 </aside>
@@ -144,11 +144,9 @@ nav button.active,nav button.active:hover{color:white;background:var(--blue)}
 <div class="tabs" hidden><button>全部</button><button>已开启</button><button>已关闭</button></div>
 <button id="refresh">刷新状态</button></header>
 <div id="list"></div>
-<footer hidden><span id="message" role="status"></span><button id="undo">撤销更改</button><button id="save">保存并应用　⌘ S</button></footer>
+<footer hidden><span id="message" class="warn" role="alert"></span><button id="dismiss">关闭提示</button></footer>
 </main>
 <div id="tip" role="tooltip" hidden></div>
-<dialog><b>要保存更改吗？</b><p>直接关闭会丢失本次未保存的设置。</p>
-<div class="right"><button id="discard">不保存</button><button id="cancel" autofocus>取消</button><button id="commit" class="active">保存并关闭</button></div></dialog>
 <dialog id="confirmQuit"><b>退出 Hammerspoon？</b><p>快捷键和自动化会停止，重新打开 Hammerspoon 后恢复。</p>
 <form method="dialog" class="right"><button autofocus>取消</button><button value="quit">退出</button></form></dialog>
 <dialog id="combo"><b>自定义快捷键</b><div class="row" id="mods"></div>
@@ -158,7 +156,8 @@ nav button.active,nav button.active:hover{color:white;background:var(--blue)}
 <script>
 const model=__INITIAL__
 const $=s=>document.querySelector(s)
-const list=$('#list'), search=$('#search'), tip=$('#tip'), dialog=$('dialog')
+const list=$('#list'), search=$('#search'), tip=$('#tip')
+$('#host').textContent=model.mini?'Mac mini':'MacBook Air'
 const post=(action,extra={})=>window.webkit.messageHandlers.settingsCenter.postMessage({action,...extra})
 const names=['功能总览','快捷键速查','效率工具','Mac Mouse Fix','显示器','音频','窗口与 Dock','电源与唤醒','运行状态','Hammerspoon']
 const icons=['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
@@ -168,10 +167,12 @@ const icons=['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
 'M3 4h18v16H3z M3 9h18M10 9v11','M12 2v10M7 5a9 9 0 1 0 10 0',
 'M2 12h5l3-8 4 16 3-8h5','M3 7h5m5 0h8M3 17h9m5 0h4M8 4h5v6H8zM12 14h5v6h-5z']
 const icon=i=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+icons[i]+'"/></svg>'
-$('nav').innerHTML=names.map((n,i)=>(i===2?'<small>功能设置</small>':i===8?'<small>系统</small>':'')+
+const showPage=i=>!model.mini||i<4||i>7
+$('nav').innerHTML=names.map((n,i)=>!showPage(i)?'':(i===2?'<small>功能设置</small>':i===8?'<small>系统</small>':'')+
   '<button data-page="'+i+'">'+icon(i)+n+'</button>').join('')
 let v={...model.values}, s=model.status, page=model.resume?.page??0
-let filter=model.resume?.filter||0, saving=false, toastTimer
+if(!showPage(page))page=0
+let filter=model.resume?.filter||0, pending=null, closing=false, saveTimer, toastTimer, beforeReset
 const buttons=['中键','侧键 4','侧键 5'], gestures={Click:'单击',Double:'双击',Hold:'长按'}
 const mouseKeys=buttons.flatMap((_,i)=>Object.keys(gestures).map(g=>'mouse'+(i+3)+g))
 const symbols={cmd:'⌘',ctrl:'⌃',alt:'⌥',shift:'⇧',left:'←',right:'→',up:'↑',down:'↓',returnKey:'↩',space:'空格',tab:'Tab',escape:'Esc',delete:'⌫'}
@@ -231,12 +232,15 @@ function features(){
   const gate=!s.tap?bad('监听异常'):s.secure?state('安全输入中'):!s.usb?state('等待 USB'):null
   const display=gate||(!s.screen?state('等待外屏'):null)
   const ready=ok('就绪')
-  const source=['USB-C','HDMI 1','HDMI 2','电视桌面'].map((n,i)=>[n,'⌃ '+(v.firstKey+i)])
-  return [
+  const common=[
     [2,'ocr','框选取字','框选屏幕区域，自动复制识别出的文字。',s.ocr?ok('已注册'):bad('未注册'),[['框选取字','⇧ ⌘ '+v.ocrKey]],['ocrKey','duration','sound']],
     [3,'mouseFix','按键与滚轮','仅调整鼠标，保留触控板手势。',s.mouse==='active'?ready:s.mouse==='original'?state('原版接管'):bad('未加载'),mouseMappings(),['mouseSpeed','mouseReverse','mouseHorizontal','mouseZoom']],
     [3,'finderZoom','访达缩略图缩放','在访达图标区按住 '+(v.finderModifier==='ctrl'?'Control':'Option')+' 滚动滚轮。',s.finder==='active'?ok('监听中'):s.finder==='idle'?state('等待访达前台'):bad('未加载'),[['调整访达图标大小',v.finderModifier==='ctrl'?'⌃ 滚轮':'⌥ 滚轮']],['finderModifier','finderStep','reverse']],
-    [4,'sources','输入源切换','通过 USB 切换信号源或返回米家桌面。',gate||ready,source,['firstKey']],
+  ]
+  if(model.mini)return common
+  const source=['USB-C','HDMI 1','HDMI 2','电视桌面'].map((n,i)=>[n,'⌃ '+(v.firstKey+i)])
+  return [...common,
+    [4,'sources','输入源切换','通过 USB 切换信号源或返回米家桌面，并通知 Mac 看板刷新。',gate||ready,source,['firstKey']],
     [4,'brightness','背光调节','⌃ F1 调暗，⌃ F2 调亮，长按可连续调节。',display||ready,[['调暗','⌃ F1'],['调亮','⌃ F2']],['brightnessStep']],
     [5,'volume','音量与静音','通过 USB 调节显示器音量，支持连续按键和静音。',display||(!s.audio?state('其他音频输出'):ready),[['调整音量','音量 − / +'],['静音','静音键']]],
     [5,'autoAudio','自动切换音频','连接显示器时，将内建扬声器输出切到显示器。',s.cable?(!s.screen?state('等待外屏'):!s.usb?state('等待 USB'):ok('已加载')):bad('未加载')],
@@ -249,8 +253,13 @@ function runtime(){
   return [
     ['鼠标控制',s.mouse==='original'?state('原版接管'):s.mouse==='active'?ok('Hammerspoon'):model.values.mouseFix?bad('未加载'):state('已关闭')],
     ['功能设置菜单',s.entry?ok('已加载'):bad('未加载')],
-    ['显示器 USB',s.usb?ok('已连接'):state('未检测到')],
-    ['Redmi 外屏',s.screen?ok('在线'):state('未识别')],
+    ...(model.mini?[
+      ['显示器控制',state('局域网')],
+      ['键鼠唤醒',s.wake?ok('已启用'):state('已关闭')]
+    ]:[
+      ['显示器 USB',s.usb?ok('已连接'):state('未检测到')],
+      ['Redmi 外屏',s.screen?ok('在线'):state('未识别')]
+    ]),
     ['当前音频输出',s.audio?ok('Mi Monitor'):state('其他设备')],
     ['显示器按键监听',s.tap?ok('正常'):bad('已停止')],
     ['系统安全输入',s.secure?state('可能拦截快捷键'):ok('未开启')],
@@ -277,15 +286,19 @@ function shortcuts(all){
      return `<div class="line${v[f.id]?'':' inactive'}">${jump(f,content)}<span class="arrow" data-go="${f.id}">›</span></div>`
    })).join('')
    return `<div class="quick"><h2>${icon(i+2)}${title}${same?group[0].badge:''}</h2>${panel(rows)}</div>`
- }).join('')
+ }).join('')+(model.mini?miniShortcuts():'')
+}
+function miniShortcuts(){
+ const rows=[['USB-C / HDMI 1 / HDMI 2 / 电视桌面','⌃ 1 / 2 / 3 / 4'],['显示器背光','⌃ F1 / F2'],['显示器音量与静音','音量键 / 静音键']]
+ return '<div class="quick"><h2>显示器</h2>'+panel(rows.map(([name,k])=>'<div class="row">'+name+key(k)+'</div>').join(''))+'</div>'
 }
 const key=text=>`<kbd>${text}</kbd>`
 
 const hints={
  ocr:['OCR 截图 识字 复制 文字提取','按 Esc 可取消框选。首次使用需允许 Hammerspoon 录制屏幕。'],
- mouseFix:['鼠标 中键 侧键 自定义 按键 双击 长按 鼠标滚轮 横向 缩放','原版 Mac Mouse Fix 启用时自动让出控制。长按 250 毫秒，仅设置双击时等待 260 毫秒。全局缩放需要应用支持双指缩放。'],
+ mouseFix:['鼠标 中键 侧键 自定义 按键 双击 长按 鼠标滚轮 横向 缩放','反转滚轮不改变面板按物理方向调节的行为。原版 Mac Mouse Fix 启用时自动让出控制。长按 250 毫秒，仅设置双击时等待 260 毫秒。全局缩放需要应用支持双指缩放。'],
  finderZoom:['Finder 图片大小 鼠标 滚轮 图标大小','在访达按 ⌘ 1 切到图标视图，再选「显示」→「显示状态栏」。'],
- sources:['切屏 切源 显示器输入源 HDMI Type-C USB-C','需连接显示器 USB。返回电视桌面还需 Mac 识别到外屏。'],
+ sources:['信号源 Mac看板 切屏 切源 显示器输入源 HDMI Type-C USB-C','需连接显示器 USB。返回电视桌面还需 Mac 识别到外屏。'],
  brightness:['硬件背光 显示器亮度 调亮 调暗 屏幕','需连接显示器 USB，并让 Mac 识别到外屏。'],
  volume:['声音 喇叭','仅在声音输出到显示器时生效。使用耳机时，按键仍控制耳机。'],
  autoAudio:['自动选择显示器音频 耳机 输出','使用耳机时不切换。手动更改输出后，本次连接期间会保留你的选择。'],
@@ -327,7 +340,7 @@ function detail(f){
  const reset=nonDefault(f.all)?`<button class="restore" data-restore="${f.id}" aria-label="恢复${f.name}默认设置" title="恢复此功能的默认设置">
    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v6h6M4 11a8 8 0 1 1 2 7"/></svg></button>`:''
  const mapping=f.id==='mouseFix'?((s.mouse==='original'?'<p>原版正在接管。请在原版中关闭启用开关。</p>':'')+mouseTable()):f.id==='sources'?`<div class="sources">${f.keys.map(([name,k])=>`<div class="row">${name}${key(k)}</div>`).join('')}</div>`:''
- const issue=f.id==='mouseFix'?'请运行 tools/finder-wheel/build.sh 后重载，检查辅助功能权限。':f.id==='ocr'?'快捷键未注册，请检查快捷键冲突或取字工具。':'功能未正常加载，请重新加载配置。'
+ const issue=f.id==='mouseFix'?'请运行 tools/finder-wheel/build.sh 后重启 Hammerspoon，检查辅助功能权限。':f.id==='ocr'?'快捷键未注册，请检查快捷键冲突或取字工具。':'功能未正常加载，请重新加载配置。'
  return `<article id="feature-${f.id}">
   <div class="row"><div class="featureTitle"><b>${f.name}</b>${info}</div>
   <div class="right">${reset}${toggle(f.id,f.name)}</div></div>
@@ -395,8 +408,9 @@ function openNative(){
  if(!document.querySelector('dialog[open]'))navigate(9)
 }
 function runCommand(key){
- if((key==='quit'||key==='reload')&&(saving||changes().length)){
-   return notify('请先保存或撤销更改')
+ if((key==='quit'||key==='reload')&&(pending||changes().length)){
+   save()
+   return notify('正在保存，请稍后重试')
  }
  post('native',{key})
 }
@@ -414,7 +428,7 @@ function render(keep=true){
  if(q){
    title='搜索结果'
    const found=all.filter(f=>matches(f,q))
-   const extras=[0,1,8,9].filter(i=>normalize(names[i]+(['功能中心 恢复默认 重置','键盘','设备状态 USB','锤子 原生偏好设置 登录时自动启动 显示 Dock 图标 菜单栏图标 控制台置顶 辅助功能 发送崩溃报告 检查更新 打开配置文件 重新加载配置 退出 关于 隐私政策'][[0,1,8,9].indexOf(i)])).includes(q))
+   const extras=[0,1,8,9].filter(i=>normalize(names[i]+(['功能中心 恢复默认 重置',(model.mini?'键盘 HDMI USB-C 输入源 信号源 背光 音量 静音':'键盘'),(model.mini?'设备状态 局域网 唤醒':'设备状态 USB'),'锤子 原生偏好设置 登录时自动启动 显示 Dock 图标 菜单栏图标 控制台置顶 辅助功能 发送崩溃报告 检查更新 打开配置文件 重新加载配置 退出 关于 隐私政策'][[0,1,8,9].indexOf(i)])).includes(q))
    summary=`找到 ${found.length+extras.length} 项 · 点击定位`
    const rows=found.map(compact).join('')+extras.map(i=>`<div class="line"><button class="jump" data-page="${i}">${icon(i)}${names[i]}<span class="trigger">›</span></button></div>`).join('')
    html=rows?panel(rows):empty('没有匹配项，请换个关键词')
@@ -425,7 +439,7 @@ function render(keep=true){
    const rows=all.filter(f=>!filter||v[f.id]===(filter===1)).map(compact).join('')
    html=rows?panel(rows):empty(filter===2?'所有功能均已开启':'当前没有已开启的功能')
    if(!filter)html+='<div id="resetGroup">'+panel(`<article><div class="row"><b>自定义功能</b>
-    <div class="right">
+    <div class="right">${beforeReset?'<button id="undoReset">撤销恢复</button>':''}
     <button id="reset" ${nonDefault(Object.keys(v))?'':'disabled'}>全部恢复默认</button></div></div>
     <p>仅重置本机自定义功能，保留 Hammerspoon 原生偏好。</p></article>`)+'</div>'
  }else if(page===1){
@@ -434,7 +448,7 @@ function render(keep=true){
  }else if(settings()){
    title='功能设置'
    summary=''
-   html=names.slice(2,8).map((name,i)=>`<div id="group-${i+2}" class="group" data-group="${i+2}"><h2>${name}</h2>${panel(all.filter(f=>f.g===i+2).map(detail).join(''))}</div>`).join('')
+   html=names.slice(2,8).map((name,i)=>!showPage(i+2)?'':`<div id="group-${i+2}" class="group" data-group="${i+2}"><h2>${name}</h2>${panel(all.filter(f=>f.g===i+2).map(detail).join(''))}</div>`).join('')
  }else if(page===8){
    summary='仅在打开窗口或手动刷新时读取本机状态'
    html=health(all)
@@ -445,24 +459,18 @@ function render(keep=true){
  $('#summary').textContent=summary
  mark(q?-1:page)
  list.innerHTML=html
- updateFooter()
  list.scrollTop=offset
-}
-function updateFooter(){
- const n=changes().length
- $('footer').hidden=!n
- $('#message').className=''
- $('#message').textContent=`已修改 ${n} 项设置`
 }
 // A detail edit affects just one feature. Filtered lists can change membership.
 function updateSetting(k){
+ beforeReset=null
+ scheduleSave()
  if(!settings())return render()
  const f=catalog().find(item=>item.all.includes(k))
  const card=f&&$('#feature-'+f.id)
  if(!card)return render()
  hideTip()
  card.outerHTML=detail(f)
- updateFooter()
  const field=$(`[data-key="${k}"],[data-button="${k}"]`)
  field?.focus({preventScroll:true})
 }
@@ -482,39 +490,47 @@ function notify(text){
  toastTimer=setTimeout(()=>$('#notice').hidden=true,1800)
 }
 function warn(t){
- saving=false
- $('main').inert=$('aside').inert=false
- $('#message').className='warn'
+ clearTimeout(saveTimer)
+ pending=null
+ closing=false
+ v={...model.values}
+ render()
+ $('footer').hidden=false
  $('#message').textContent=t
 }
+$('#dismiss').onclick=()=>$('footer').hidden=true
 function updateStatus(status){s=status;render();notify('状态已刷新')}
+// One request at a time. A reply acknowledges only its own snapshot.
 function saved(status){
- saving=false
- $('main').inert=$('aside').inert=false
- model.values={...v}
+ if(!pending)return
+ model.values=pending
+ pending=null
  s=status
+ if(changes().length)return save()
+ if(closing)return post('close')
  render()
- notify('已保存并应用')
 }
-function save(close=false){
- if(combo.open||saving||!changes().length)return
- saving=true
- hideTip()
- $('main').inert=$('aside').inert=true
- post('save',{values:v,close,page,offset:list.scrollTop,filter})
+function scheduleSave(){
+ $('footer').hidden=true
+ clearTimeout(saveTimer)
+ saveTimer=setTimeout(save,80)
+}
+function save(){
+ clearTimeout(saveTimer)
+ if(pending)return
+ if(!changes().length){
+   if(closing)post('close')
+   return
+ }
+ pending={...v}
+ post('save',{values:pending})
 }
 function requestClose(){
  hideTip()
  if(combo.open){combo.close();return}
- if(saving||dialog.open)return
- if(changes().length)dialog.showModal()
- else post('close')
+ closing=true
+ save()
 }
-$('#discard').onclick=()=>post('close')
-$('#cancel').onclick=()=>dialog.close()
-$('#commit').onclick=()=>{dialog.close();save(true)}
-$('#save').onclick=()=>save()
-$('#undo').onclick=()=>{v={...model.values};render()}
 $('#refresh').onclick=()=>post('refresh')
 let anchor, pinned=false, tipTimer
 function hideTip(){
@@ -571,7 +587,7 @@ document.addEventListener('click',e=>{
    return dialog.showModal()
  }
  if(cmd)return runCommand(cmd)
- const target=e.target.closest('[data-page],[data-go],[data-restore],#reset,.tabs button')
+ const target=e.target.closest('[data-page],[data-go],[data-restore],#reset,#undoReset,.tabs button')
  if(!target)return
  const d=target.dataset
  if(d.page!==undefined)return navigate(+d.page)
@@ -580,7 +596,8 @@ document.addEventListener('click',e=>{
    const f=catalog().find(f=>f.id===d.restore)
    for(const k of f.all)v[k]=model.defaults[k]
    updateSetting(f.id)
- }else if(target.id==='reset'){v={...model.defaults};render()}
+ }else if(target.id==='reset'){beforeReset={...v};v={...model.defaults};render();scheduleSave()}
+ else if(target.id==='undoReset'){v=beforeReset;beforeReset=null;render();scheduleSave()}
  else{filter=[...$('.tabs').children].indexOf(target);render(false)}
 })
 list.onchange=e=>{
@@ -606,7 +623,7 @@ list.onscroll=()=>{
 window.onresize=()=>{hideTip();syncAnchor()}
 search.oninput=()=>{render(false);if(settings())moveTo(page)}
 document.onkeydown=e=>{
- if(document.querySelector('dialog[open]')||saving)return
+ if(document.querySelector('dialog[open]'))return
  if(e.metaKey&&e.key.toLowerCase()==='w'){e.preventDefault();requestClose()}
  if(e.metaKey&&e.key.toLowerCase()==='s'){e.preventDefault();save()}
  if(e.metaKey&&e.key.toLowerCase()==='f'){e.preventDefault();search.focus();search.select()}
@@ -619,6 +636,6 @@ document.onkeydown=e=>{
  }
 }
 render()
-if(model.resume?.at){list.scrollTop=model.resume.offset;notify('已保存并应用')}
+if(model.resume)list.scrollTop=model.resume.offset
 </script>
 </html>

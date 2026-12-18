@@ -1,5 +1,6 @@
 // Single HID tap, either Finder-only or shared by the Air mouse module.
 #import <AppKit/AppKit.h>
+#import <dlfcn.h>
 #import <LuaSkin/LuaSkin.h>
 
 #define TYPE "finder.wheel"
@@ -117,6 +118,12 @@ static CGEventRef wheelEvent(CGEventTapProxy proxy, CGEventType type, CGEventRef
     w->lastDirection=direction;
     double ramp = fmin(1,fmax(0,(160/fmax(15,ms)-1)/(160.0/15-1)));
     int lines = sign * (1 + (int)round((1+2*w->speed)*ramp));
+    // Keep AppKit's physical direction consistent with the transformed delta.
+    // Field 137 carries NSEvent.directionInvertedFromDevice on macOS.
+    if (w->reverse) {
+        const CGEventField inverted = (CGEventField)137;
+        CGEventSetIntegerValueField(e,inverted,!CGEventGetIntegerValueField(e,inverted));
+    }
     if (horizontal) CGEventSetFlags(e,CGEventGetFlags(e)&~kCGEventFlagMaskShift);
     CGEventSetIntegerValueField(e,kCGScrollWheelEventDeltaAxis1,horizontal?0:lines);
     CGEventSetIntegerValueField(e,kCGScrollWheelEventDeltaAxis2,horizontal?lines:0);
@@ -157,6 +164,13 @@ static int start(lua_State *L) {
     CGEventTapEnable(w->port, true);
     return 0;
 }
+static int setReverse(lua_State *L) {
+    Wheel *w = get(L);
+    luaL_checktype(L, 2, LUA_TBOOLEAN);
+    w->reverse = lua_toboolean(L, 2);
+    w->lastTick = 0;
+    return 0;
+}
 static int enabled(lua_State *L) {
     Wheel *w = get(L);
     lua_pushboolean(L, w->port && CGEventTapIsEnabled(w->port));
@@ -172,7 +186,7 @@ int luaopen_finder_wheel(lua_State *L) {
     w->callback = luaL_ref(L, LUA_REGISTRYINDEX);
     if (luaL_newmetatable(L, TYPE)) {
         const luaL_Reg methods[] = {{"start",start},{"stop",stop},{"isEnabled",enabled},
-                                    {"__gc",releaseWheel},{NULL,NULL}};
+                                    {"setReverse",setReverse},{"__gc",releaseWheel},{NULL,NULL}};
         luaL_setfuncs(L, methods, 0);
         lua_pushvalue(L,-1);
         lua_setfield(L,-2,"__index");
@@ -237,6 +251,16 @@ static int detach(lua_State *L) {
 }
 int luaopen_mouse_owner(lua_State *L) {
     luaL_checktype(L,1,LUA_TFUNCTION);
+    // Foundation caches KVO metadata beyond the Lua state lifetime. Keep
+    // the image mapped across reloads, but detach each state's observer.
+    static dispatch_once_t once;
+    static void *image;
+    dispatch_once(&once, ^{
+        Dl_info info;
+        if (dladdr((const void *)&luaopen_mouse_owner, &info))
+            image = dlopen(info.dli_fname, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
+    });
+    if (!image) return luaL_error(L, "cannot retain wheel extension");
     AirMouseOwner *owner = [AirMouseOwner new];
     owner.ref = luaL_ref(L,LUA_REGISTRYINDEX);
     void **slot = lua_newuserdatauv(L,sizeof(void *),0);

@@ -17,6 +17,13 @@ local options = {
     finderModifier={"ctrl","alt"}, finderStep={4,8,12,16,20,24}, ocrKey={"A","R","T","X","Z"},
     duration={0.8,1.5,2,3}, firstKey={1,5}, brightnessStep={5,10,15,20},
 }
+if config.profile == "mac-mini" then
+    -- The mini profile owns its existing LAN controls and wake behaviour.
+    for _, key in ipairs({"sources", "firstKey", "brightness", "brightnessStep", "volume",
+                          "autoAudio", "speakerMode", "dockGap", "dockAnchor"}) do
+        defaults[key], options[key] = nil, nil
+    end
+end
 local function valid(k,v)
     if type(k)~="string" then return false end
     if defaults[k] and k:match("^mouse[345]%u") then
@@ -44,7 +51,7 @@ for k,v in pairs(defaults) do
     if type(stored)=="table" and valid(k,stored[k]) then values[k]=stored[k] end
     config[k]=values[k]
 end
-local function save(nextValues)
+local function validate(nextValues)
     if type(nextValues) ~= "table" then return false end
     local overrides = {}
     for k,v in pairs(nextValues) do if not valid(k,v) then return false end end
@@ -52,24 +59,43 @@ local function save(nextValues)
         if nextValues[k]==nil then return false end
         if nextValues[k]~=v then overrides[k]=nextValues[k] end
     end
+    return overrides
+end
+local function save(nextValues)
+    local overrides=validate(nextValues)
+    if not overrides then return false end
     if next(overrides) then hs.settings.set(key, overrides)
     else hs.settings.clear(key) end
     local read = hs.settings.get(key) or {}
     for k in pairs(defaults) do if read[k]~=overrides[k] then return false end end
     return true
 end
--- Only fields read on demand can change without rebuilding bindings.
-local live = {sound=true, duration=true, finderStep=true,
-    reverse=true, brightnessStep=true, sources=true, volume=true, brightness=true}
-local function apply(changes)
-    if not save(changes) then return false end
-    for k,old in pairs(values) do
-        if changes[k]~=old and not live[k] then return true,"reload" end
+-- Publish a complete snapshot only after both storage and runtime accept it.
+local function apply(changes, update)
+    if not validate(changes) then return false end
+    local ok, saved = pcall(save,changes)
+    if not ok or not saved then
+        local written,restored=pcall(save,values)
+        if not written or not restored then return false,"recovery" end
+        return false
     end
-    for k in pairs(values) do
-        values[k]=changes[k]
+    local changed={}
+    for k,old in pairs(values) do
+        if old~=changes[k] then changed[k]=true end
         config[k]=changes[k]
     end
+    if update and next(changed) then
+        local applied,err=pcall(update,changed)
+        if not applied then
+            print("Settings apply failed",err)
+            for k,old in pairs(values) do config[k]=old end
+            local written, restored=pcall(save,values)
+            local recovered=pcall(update,changed)
+            if not (written and restored and recovered) then return false,"recovery" end
+            return false,"runtime"
+        end
+    end
+    for k in pairs(values) do values[k]=changes[k] end
     return true,"live"
 end
 return {values=values, defaults=defaults, options=options, save=save, apply=apply}

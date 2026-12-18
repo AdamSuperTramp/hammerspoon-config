@@ -2,7 +2,7 @@ require("hs.ipc")
 local root = assert(hs.fs.pathToAbsolute(debug.getinfo(1, "S").source:sub(2))):match("^(.+)/init.lua$")
 local path = root .. "/config/local.lua"
 local config = hs.fs.attributes(path) and dofile(path) or {}
-local prefs
+local prefs, updateProfile, mini
 if config.profile then
     assert(config.profile == "macbook" or config.profile == "mac-mini", "Unknown host profile")
     local function check(file)
@@ -10,14 +10,15 @@ if config.profile then
     end
     check(hs.configdir .. "/redmi-discover.sh")
     check(hs.configdir .. "/redmi_monitor.py")
+    prefs = assert(loadfile(root .. "/core/air-settings.lua"))(config)
     if config.profile == "macbook" then
-        prefs = assert(loadfile(root .. "/core/air-settings.lua"))(config)
         assert(config.audioUID and config.audioUID ~= "", "Set audioUID")
         check(config.controller .. "/usb_source.py")
         check(config.controller .. "/usb_wake.py")
         check(config.controller .. "/usb_brightness.py")
     end
-    assert(loadfile(root .. "/profiles/" .. config.profile .. ".lua"))(root, config)
+    local profile = assert(loadfile(root .. "/profiles/" .. config.profile .. ".lua"))(root, config)
+    if config.profile == "mac-mini" then mini = profile else updateProfile = profile end
 end
 
 local capture
@@ -34,17 +35,47 @@ hammerspoonConfigRoot = root
 
 if prefs then
     local zoom = dofile(root .. "/modules/finder-zoom.lua")
-    if config.mouseFix then
-        local ok, mouse = pcall(function()
-            return dofile(root .. "/modules/mouse.lua").start(hs, config, zoom, capture)
-        end)
-        if ok then airMouse, finderZoom = mouse, mouse.finder
-        else print("Mouse startup failed", mouse); hs.alert.show("鼠标模块未加载，请检查滚轮扩展") end
+    local function startPointer()
+        if airMouse then airMouse.stop()
+        elseif finderZoom then finderZoom.stop() end
+        airMouse, finderZoom = nil, nil
+        if config.mouseFix then
+            airMouse = dofile(root .. "/modules/mouse.lua").start(hs, config, zoom, capture, mini and mini.mouseWake)
+            finderZoom = airMouse.finder
+            assert(airMouse.status()~="error","mouse tap unavailable")
+        elseif config.finderZoom then
+            finderZoom = zoom.start(hs,config)
+        end
     end
-    if not airMouse and config.finderZoom then finderZoom = zoom.start(hs,config) end
+    local okPointer,errPointer=pcall(startPointer)
+    if not okPointer then
+        print("Mouse startup failed",errPointer)
+        hs.alert.show("鼠标模块未加载，请检查滚轮扩展")
+        if airMouse then airMouse.stop(); airMouse=nil end
+        finderZoom=config.finderZoom and zoom.start(hs,config) or nil
+    end
+    local function update(changed)
+        local rebind=changed.ocr or changed.ocrKey
+        if rebind then
+            if screenOCRHotkey then screenOCRHotkey:delete() end
+            screenOCRHotkey,screenOCRBusy,capture=nil,nil,nil
+            if config.ocr then
+                assert(hs.fs.attributes(executable,"mode")=="file","missing OCR")
+                screenOCRHotkey,screenOCRBusy,capture=dofile(root.."/tools/ocr/bind.lua")(hs,executable,config)
+                assert(screenOCRHotkey and screenOCRHotkey.enabled,"OCR shortcut unavailable")
+            end
+        end
+        local rebuild=changed.finderZoom or changed.finderModifier or (rebind and config.mouseFix)
+        for k in pairs(changed) do
+            if k:match("^mouse") and k~="mouseReverse" then rebuild=true end
+        end
+        if rebuild then startPointer()
+        elseif changed.mouseReverse and config.mouseFix then airMouse.setReverse(config.mouseReverse) end
+        if updateProfile then updateProfile(changed) end
+    end
     function showAirCenter(resume)
         if not airCenter then
-            airCenter = assert(loadfile(root .. "/modules/air-center.lua"))(root, prefs)
+            airCenter = assert(loadfile(root .. "/modules/air-center.lua"))(root, prefs, update, mini)
         end
         airCenter.open(resume)
     end
@@ -56,12 +87,5 @@ if prefs then
     else
         print("Air settings menu unavailable", menu)
         hs.alert.show("功能设置菜单未加载，请运行 tools/center/build.sh")
-    end
-    local resume = hs.settings.get("airCenter.resume")
-    if resume then
-        hs.settings.clear("airCenter.resume")
-        if type(resume)=="table" and math.abs(os.time()-(tonumber(resume.at) or 0))<10 then
-            showAirCenter(resume)
-        end
     end
 end

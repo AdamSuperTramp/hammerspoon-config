@@ -47,7 +47,7 @@ local function bindings(config, after, fire)
     return buttons
 end
 
-local function start(hs, config, zoom, capture)
+local function start(hs, config, zoom, capture, mouseWake)
     local install=assert(package.loadlib(root.."/.state/finder-wheel.so","luaopen_mouse_wheel"))
     local event=hs.eventtap.event
     local t,p=event.types,event.properties
@@ -77,7 +77,12 @@ local function start(hs, config, zoom, capture)
         tap=hs.eventtap.new({t.otherMouseDown,t.otherMouseUp,t.otherMouseDragged},function(e)
             local b=buttons[e:getProperty(p.mouseEventButtonNumber)+1]
             if not b or e:getProperty(p.eventSourceUserData)==marker then return false end
-            if e:getType()==t.otherMouseDown then b.down(); return true end
+            if e:getType()==t.otherMouseDown then
+                -- The button is consumed here, so let the mini run its existing wake filter.
+                if mouseWake then mouseWake(e) end
+                b.down()
+                return true
+            end
             if e:getType()==t.otherMouseUp then return b.up() end
             return b.pressed or false
         end)
@@ -108,6 +113,7 @@ local function start(hs, config, zoom, capture)
     local observer,original=observe(switch)
     switch(original)
     return {
+        setReverse=function(value) wheel:setReverse(value) end,
         status=function()
             if paused then return "original" end
             return wheel:isEnabled() and (not tap or tap:isEnabled()) and "active" or "error"

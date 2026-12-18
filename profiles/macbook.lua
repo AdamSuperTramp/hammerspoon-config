@@ -190,6 +190,10 @@ runNextMonitorCommand = function()
                 and output:match("^brightness=%d+$") then
                 notify("brightnessChanged")
             end
+            if (command:match("^source%-") and output:match("^source="))
+                or (command == "home" and output == "home=requested") then
+                notify("signalChanged")
+            end
             if command == "mute" and output == "mute=toggled" then notify("volumeChanged") end
         else
             -- Never execute old queued actions after an outage or ambiguous failure.
@@ -311,29 +315,29 @@ if hs.axuielement and hs.axuielement.systemWideElement then
     end)
     if not ok or not applied then note("windows", "ax-limit-unavailable") end
 end
-local repair
-if REPAIR_DOCK_GAP then
-    local ok, fn, status = pcall(function()
-        local path = root .. "/modules/dock-gap.lua"
-        return dofile(path)(hs, monitorUSBConnected, lidState)
-    end)
-    if ok then
-        repair, redmiDockGapStatus = fn, status
-    else
-        print("Dock gap repair unavailable", fn)
+local repair, anchor
+local function configureWindows(gapChanged,anchorChanged)
+    if gapChanged then
+        if repair then repair("usb") end -- cancels timers and drops tracked windows
+        repair,redmiDockGapStatus=nil,nil
+        if REPAIR_DOCK_GAP then
+            repair,redmiDockGapStatus=dofile(root.."/modules/dock-gap.lua")(hs,monitorUSBConnected,lidState)
+        end
+    end
+    if anchorChanged then
+        if anchor then anchor("stop") end
+        anchor,redmiDockAnchorStatus=nil,nil
+        if ANCHOR_DOCK then
+            anchor,redmiDockAnchorStatus=dofile(root.."/modules/dock-anchor.lua")(hs)
+        end
     end
 end
-local anchor
-if ANCHOR_DOCK then
-    local ok, fn, status = pcall(function()
-        return dofile(root .. "/modules/dock-anchor.lua")(hs)
-    end)
-    if ok then
-        anchor, redmiDockAnchorStatus = fn, status
-    else
-        print("Dock anchor unavailable", fn)
-    end
+local function initializeWindows(gap,anchorEnabled)
+    local ok,err=pcall(configureWindows,gap,anchorEnabled)
+    if not ok then print("Dock module unavailable",err) end
 end
+initializeWindows(true,false)
+initializeWindows(false,true)
 windowEvent = function(event)
     if anchor and event ~= "usb" then
         local ok, err = pcall(anchor,event)
@@ -374,67 +378,74 @@ end
 handleScreenChange()
 redmiScreenWatcher = hs.screen.watcher.new(handleScreenChange)
 redmiScreenWatcher:start()
-local attached
-if TRACK_LID or AUTO_MONITOR_AUDIO then
-    attached = monitorUSBConnected()
-    redmiUSBWatcher = hs.usb.watcher.new(function(device)
-        if not isMonitorUSB(device) then return end
-        if device.eventType == "added" then
-            attached = true
-            if TRACK_LID then
-                requestLight("USB")
-                -- Attaching in clamshell mode must not look like a later close.
-                lastLid = lidState() or lastLid
+local attached,usbWatcher,wakeWatcher
+local function configureWatchers()
+    if usbWatcher then usbWatcher:stop(); usbWatcher=nil end
+    if wakeWatcher then wakeWatcher:stop(); wakeWatcher=nil end
+    if wakeTimer then wakeTimer:stop(); wakeTimer=nil end
+    if TRACK_LID or AUTO_MONITOR_AUDIO then
+        attached = monitorUSBConnected()
+        usbWatcher = hs.usb.watcher.new(function(device)
+            if not isMonitorUSB(device) then return end
+            if device.eventType == "added" then
+                attached = true
+                if TRACK_LID then
+                    requestLight("USB")
+                    -- Attaching in clamshell mode must not look like a later close.
+                    lastLid = lidState() or lastLid
+                end
+                selectMonitorAudio(1)
+                windowEvent("usb")
+                if lastLid == "No" then windowEvent("layout") end
+            elseif device.eventType == "removed" and attached then
+                attached = false
+                resetAudioSelection()
+                cancelLight()
+                recordSpeaker("USB removed")
+                monitorQueue = {}
+                clearVolumeQueue()
+                if AUTO_SPEAKER_MODE then runMonitorCommand("speaker-unplug") end
+                windowEvent("usb")
             end
-            selectMonitorAudio(1)
-            windowEvent("usb")
-            if lastLid == "No" then windowEvent("layout") end
-        elseif device.eventType == "removed" and attached then
-            attached = false
-            resetAudioSelection()
-            cancelLight()
-            recordSpeaker("USB removed")
-            monitorQueue = {}
-            clearVolumeQueue()
-            if AUTO_SPEAKER_MODE then runMonitorCommand("speaker-unplug") end
-            windowEvent("usb")
-        end
-    end)
-    redmiUSBWatcher:start()
-end
-if TRACK_LID then
-    local function checkOpen()
-        if lastLid == "Yes" then handleScreenChange() end
-        local stamp = lidOpenTime()
-        if stamp > seenOpen and hs.timer.secondsSinceEpoch() - stamp < 15 and lastLid ~= "Yes" then
-            seenOpen = stamp
-            lastLid = "No"
-            if attached or monitorUSBConnected() then
-                requestLight("lid-resume")
-                windowEvent("open")
-            end
-        end
+        end)
+        usbWatcher:start()
     end
-    redmiWakeWatcher = hs.caffeinate.watcher.new(function(event)
-        local events = hs.caffeinate.watcher
-        if event == events.systemWillSleep or event == events.screensDidSleep then
-            if wakeTimer then wakeTimer:stop(); wakeTimer = nil end
-            if lastLid ~= "Yes" then handleScreenChange() end
-            return
+    if TRACK_LID then
+        local function checkOpen()
+            if lastLid == "Yes" then handleScreenChange() end
+            local stamp = lidOpenTime()
+            if stamp > seenOpen and hs.timer.secondsSinceEpoch() - stamp < 15 and lastLid ~= "Yes" then
+                seenOpen = stamp
+                lastLid = "No"
+                if attached or monitorUSBConnected() then
+                    requestLight("lid-resume")
+                    windowEvent("open")
+                end
+            end
         end
-        if event ~= events.systemDidWake and event ~= events.screensDidWake
-            and event ~= events.screensDidUnlock then return end
-        checkOpen()
-        if event == events.screensDidUnlock then windowEvent("ready") end
-        if not wakeTimer and (lastLid == "Yes" or event == events.systemDidWake) then
-            wakeTimer = hs.timer.doAfter(0.5, function()
-                wakeTimer = nil
-                checkOpen()
-            end)
-        end
-    end)
-    redmiWakeWatcher:start()
+        wakeWatcher = hs.caffeinate.watcher.new(function(event)
+            local events = hs.caffeinate.watcher
+            if event == events.systemWillSleep or event == events.screensDidSleep then
+                if wakeTimer then wakeTimer:stop(); wakeTimer = nil end
+                if lastLid ~= "Yes" then handleScreenChange() end
+                return
+            end
+            if event ~= events.systemDidWake and event ~= events.screensDidWake
+                and event ~= events.screensDidUnlock then return end
+            checkOpen()
+            if event == events.screensDidUnlock then windowEvent("ready") end
+            if not wakeTimer and (lastLid == "Yes" or event == events.systemDidWake) then
+                wakeTimer = hs.timer.doAfter(0.5, function()
+                    wakeTimer = nil
+                    checkOpen()
+                end)
+            end
+        end)
+        wakeWatcher:start()
+    end
+    redmiUSBWatcher,redmiWakeWatcher=usbWatcher,wakeWatcher
 end
+configureWatchers()
 
 local mediaCommands, controlOnly, rawCommands = assert(loadfile(root .. "/modules/keys.lua"))(hs, config.firstKey)
 function airMonitorStatus()
@@ -511,6 +522,27 @@ redmiMediaKeyTap:start()
 -- Automatic input selection is disabled on both hosts.
 -- Do not load redmi_autosource without explicit authorization.
 
-if config.sources ~= false or config.volume ~= false or config.brightness ~= false then
-    hs.alert.show("Redmi 控制快捷键已加载", 1)
+-- Reconfigure only affected bindings. A settings edit is never a lid or USB event.
+return function(changed)
+    if changed.firstKey then
+        mediaCommands,controlOnly,rawCommands=assert(loadfile(root.."/modules/keys.lua"))(hs,config.firstKey)
+    end
+    if changed.autoAudio then
+        resetAudioSelection()
+        AUTO_MONITOR_AUDIO=config.autoAudio
+    end
+    AUTO_SPEAKER_MODE,REPAIR_DOCK_GAP,ANCHOR_DOCK=config.speakerMode,config.dockGap,config.dockAnchor
+    local wasTracking=TRACK_LID
+    TRACK_LID=AUTO_SPEAKER_MODE or REPAIR_DOCK_GAP
+    if changed.dockGap or changed.dockAnchor then
+        configureWindows(changed.dockGap,changed.dockAnchor)
+    end
+    if wasTracking~=TRACK_LID or changed.autoAudio then
+        lastLid=TRACK_LID and lidState() or nil
+        seenOpen=math.max(lidOpenTime(),math.floor(hs.timer.secondsSinceEpoch()))
+        configureWatchers()
+    end
+    if changed.dockAnchor and anchor then anchor("layout") end
+    if changed.dockGap and repair then repair(lastLid=="Yes" and "close" or "layout") end
+    if changed.autoAudio and AUTO_MONITOR_AUDIO then selectMonitorAudio(1) end
 end

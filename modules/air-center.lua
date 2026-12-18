@@ -1,8 +1,9 @@
-local root, prefs = ...
+local root, prefs, update, mini = ...
 local center = {}
 local native = assert(loadfile(root.."/modules/air-native.lua"))(hs)
 local function snapshot()
-    local diag, monitor = redmiDiagnostics(), airMonitorStatus()
+    local diag = redmiDiagnostics()
+    local monitor = mini and mini.status() or airMonitorStatus()
     local gap = redmiDockGapStatus and redmiDockGapStatus()
     local anchor = redmiDockAnchorStatus and redmiDockAnchorStatus()
     return {
@@ -14,7 +15,7 @@ local function snapshot()
         finder=finderZoom and (finderZoom.enabled() and "active" or "idle") or "off",
         anchor=anchor and (anchor.active and "active" or "idle") or "off",
         gap=gap and (gap.tracking and "active" or "idle") or "off",
-        wake=redmiWakeWatcher~=nil, cable=redmiUSBWatcher~=nil,
+        wake=mini and monitor.wake or redmiWakeWatcher~=nil, cable=redmiUSBWatcher~=nil,
         entry=airCenterMenu ~= nil
     }
 end
@@ -35,32 +36,29 @@ local function receive(data)
     end
     if data.action=="refresh" then return reply("updateStatus",snapshot()) end
     if data.action~="save" then return end
-    if snapshot().busy then return reply("warn","有任务正在执行，请稍后再试") end
     local v = data.values
-    if type(v)=="table" and v.ocr and type(v.ocrKey)=="string"
+    if type(v)~="table" then return reply("warn","设置格式错误") end
+    local old=prefs.values
+    if (v.ocr~=old.ocr or v.ocrKey~=old.ocrKey) and screenOCRBusy and screenOCRBusy() then
+        return reply("warn","取字进行中，请稍后再改快捷键")
+    end
+    if not mini and (v.speakerMode~=old.speakerMode or v.autoAudio~=old.autoAudio or v.dockGap~=old.dockGap)
+        and (redmiDiagnostics().busy or airMonitorStatus().pending) then
+        return reply("warn","显示器任务正在执行，请稍后再试")
+    end
+    if v.ocr and type(v.ocrKey)=="string"
         and v.ocrKey:match("^[A-Z]$") and (not screenOCRHotkey or v.ocrKey~=prefs.values.ocrKey)
         and not hs.hotkey.assignable({"cmd","shift"},v.ocrKey:lower()) then
         return reply("warn","取字快捷键已被占用，请换一个组合")
     end
-    local ok, saved, mode = pcall(prefs.apply,v)
+    local ok, saved, mode = pcall(prefs.apply,v,update)
+    if mode=="recovery" then return reply("warn","恢复原设置失败，请检查运行状态") end
+    if mode=="runtime" then return reply("warn","无法应用更改，已恢复原设置") end
     if not ok or not saved then return reply("warn","设置未通过校验或写入失败") end
-    if mode=="live" then
-        if data.close then return reply("close") end
-        return reply("saved",snapshot())
-    end
-    if not data.close then
-        -- Single-use position, no search text or usage history.
-        hs.settings.set("airCenter.resume", {
-            at=os.time(), page=tonumber(data.page) or 0,
-            offset=tonumber(data.offset) or 0, filter=tonumber(data.filter) or 0
-        })
-    end
-    center.reloadPending=true
-    reply("close")
+    return reply("saved",snapshot())
 end
 
 function center.open(resume)
-    if center.reloadPending then return end
     if center.task and center.task:isRunning() then return reply("focus",resume) end
     center.started=hs.timer.absoluteTime()
     center.openMS=nil
@@ -68,7 +66,7 @@ function center.open(resume)
     if not hs.fs.attributes(path) then
         return hs.alert.show("请先构建功能中心：tools/center/build.sh")
     end
-    local payload = {values=prefs.values,defaults=prefs.defaults,options=prefs.options,native=native.snapshot(),status=snapshot(),resume=resume}
+    local payload = {values=prefs.values,defaults=prefs.defaults,options=prefs.options,native=native.snapshot(),status=snapshot(),resume=resume,mini=mini~=nil}
     local buffer=""
     local task
     local function output(sender,chunk)
@@ -84,11 +82,6 @@ function center.open(resume)
     end
     task=hs.task.new(path,function(code)
         if center.task==task then center.task=nil end
-        if center.reloadPending then
-            -- Let task and IPC callbacks unwind before replacing the Lua state.
-            center.reloadTimer=hs.timer.doAfter(0.15,hs.reload)
-            return
-        end
         if code~=0 then hs.alert.show("功能中心已异常退出") end
     end,output,{root.."/ui/center.html"})
     center.task=task

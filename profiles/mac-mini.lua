@@ -234,3 +234,14 @@ redmiMediaKeyTap = hs.eventtap.new(
 
 redmiMediaKeyTap:start()
 hs.alert.show("Redmi 控制快捷键已启用", 1)
+
+return {
+    mouseWake = requestInputWake,
+    status = function()
+        return {
+            audio = isTVAudioSelected(),
+            pending = monitorBusy or wakeTask ~= nil,
+            wake = not not AUTO_INPUT_WAKE,
+        }
+    end,
+}

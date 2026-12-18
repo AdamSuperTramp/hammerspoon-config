@@ -51,10 +51,36 @@ nextVals.finderStep=4
 nextVals.sound=false
 local success,mode=current.apply(nextVals)
 assert(success and mode=="live" and host.finderStep==4 and not host.sound)
+nextVals.mouseFix=true
+local calls=0
+local function applyRuntime(changed)
+    calls=calls+1
+    assert(changed.mouseFix and changed.dockGap and changed.mouseReverse and changed.mouse4Click)
+    assert(not changed.sound and not changed.finderStep)
+    assert(host.mouseFix and host.dockGap and not host.mouseReverse)
+end
 nextVals.dockGap=true
-nextVals.finderStep=8
-success,mode=current.apply(nextVals)
-assert(success and mode=="reload" and host.finderStep==4 and loadPrefs({}).values.dockGap)
+nextVals.mouseReverse=false
+nextVals.mouse4Click="cmd+c"
+success,mode=current.apply(nextVals,applyRuntime)
+assert(success and mode=="live" and calls==1 and loadPrefs({}).values.dockGap)
+assert(current.apply(nextVals,applyRuntime) and calls==1)
+nextVals.mouseReverse=true
+local attempted=0
+success,mode=current.apply(nextVals,function(changed)
+    attempted=attempted+1
+    assert(changed.mouseReverse)
+    if host.mouseReverse then error("simulated tap failure") end
+end)
+assert(not success and mode=="runtime" and attempted==2)
+assert(not host.mouseReverse and not current.values.mouseReverse and not loadPrefs({}).values.mouseReverse)
 nextVals.startPage="invalid"
-assert(not current.apply(nextVals))
-return "PASS Air overrides, validation, defaults and source key groups"
+assert(not current.apply(nextVals,applyRuntime) and calls==1)
+stored={volume=false,dockGap=true,mouseFix=true,finderStep=4}
+local miniConfig={profile="mac-mini",inputWake=true}
+local mini=loadPrefs(miniConfig)
+assert(mini.values.mouseFix and mini.values.finderStep==4 and miniConfig.inputWake)
+assert(mini.values.volume==nil and mini.values.dockGap==nil and mini.values.inputWake==nil)
+mini.values.volume=false
+assert(not mini.save(mini.values))
+return "PASS host-scoped preferences, grouped live updates, rollback and validation"
