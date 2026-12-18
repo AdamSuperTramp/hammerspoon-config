@@ -92,9 +92,20 @@ static CGEventRef wheelEvent(CGEventTapProxy proxy, CGEventType type, CGEventRef
         if (w->port) CGEventTapEnable(w->port, true);
         return e;
     }
-    if (type != kCGEventScrollWheel || CGEventGetIntegerValueField(e,kCGScrollWheelEventIsContinuous)
-        || CGEventGetIntegerValueField(e,kCGScrollWheelEventScrollPhase)
-        || CGEventGetIntegerValueField(e,kCGScrollWheelEventMomentumPhase)) return e;
+    if (type != kCGEventScrollWheel) return e;
+    int64_t phase = CGEventGetIntegerValueField(e,kCGScrollWheelEventScrollPhase);
+    int64_t momentum = CGEventGetIntegerValueField(e,kCGScrollWheelEventMomentumPhase);
+    if (phase || momentum) return e;
+    if (CGEventGetIntegerValueField(e,kCGScrollWheelEventIsContinuous)) {
+        // UU remote and similar tools synthesize a mouse notch as a phase-less
+        // continuous event with huge point deltas. Treat only synthetic events
+        // as discrete notches so apps see one step; leave real precision
+        // devices (trackpads, smooth wheels) untouched.
+        int64_t source = CGEventGetIntegerValueField(e,kCGEventSourceUnixProcessID);
+        int64_t state = CGEventGetIntegerValueField(e,kCGEventSourceStateID);
+        if (!(source != 0 && state != 1)) return e;
+        CGEventSetIntegerValueField(e,kCGScrollWheelEventIsContinuous,0);
+    }
     const CGEventFlags mask = kCGEventFlagMaskControl | kCGEventFlagMaskAlternate |
         kCGEventFlagMaskCommand | kCGEventFlagMaskShift | kCGEventFlagMaskSecondaryFn;
     CGEventFlags flags = CGEventGetFlags(e) & mask;
