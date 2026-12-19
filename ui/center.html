@@ -392,7 +392,8 @@ function nativePage(){
    :state('不可用')))
  return '<div class="native"><h2>常用操作</h2><div class="actions">'+
    button('reload','重新加载配置')+button('config','打开配置文件')+button('console','控制台…')+'</div>'+
-   '<h2>启动与显示</h2>'+panel(pref('login','登录时自动启动')+pref('dock','显示 Dock 图标')+pref('menu','显示菜单栏图标'))+
+   '<h2>启动与显示</h2>'+panel(pref('login','登录时自动启动')+pref('dock','显示 Dock 图标')+pref('menu','显示菜单栏图标')+
+     row('从启动台、访达或 Dock 再次打开','进入功能中心'))+
    '<h2>权限与诊断</h2>'+panel(row('辅助功能',n.accessibility?ok('已授权'):button('access','打开系统设置…'))+
      pref('consoleTop','控制台窗口置顶')+pref('crash','发送崩溃报告','<small>重启后生效</small>'))+
    '<h2>版本与更新</h2>'+panel(pref('updates','自动检查更新',n.updates==null?'':button('check','检查更新…'))+
@@ -428,7 +429,7 @@ function render(keep=true){
  if(q){
    title='搜索结果'
    const found=all.filter(f=>matches(f,q))
-   const extras=[0,1,8,9].filter(i=>normalize(names[i]+(['功能中心 恢复默认 重置',(model.mini?'键盘 HDMI USB-C 输入源 信号源 背光 音量 静音':'键盘'),(model.mini?'设备状态 局域网 唤醒':'设备状态 USB'),'锤子 原生偏好设置 登录时自动启动 显示 Dock 图标 菜单栏图标 控制台置顶 辅助功能 发送崩溃报告 检查更新 打开配置文件 重新加载配置 退出 关于 隐私政策'][[0,1,8,9].indexOf(i)])).includes(q))
+   const extras=[0,1,8,9].filter(i=>normalize(names[i]+(['功能中心 恢复默认 重置',(model.mini?'键盘 HDMI USB-C 输入源 信号源 背光 音量 静音':'键盘'),(model.mini?'设备状态 局域网 唤醒':'设备状态 USB'),'锤子 原生偏好设置 登录时自动启动 显示 Dock 图标 菜单栏图标 控制台置顶 控制台窗口置顶 启动台 访达 重新打开 进入功能中心 辅助功能 发送崩溃报告 检查更新 打开配置文件 重新加载配置 退出 关于 隐私政策'][[0,1,8,9].indexOf(i)])).includes(q))
    summary=`找到 ${found.length+extras.length} 项 · 点击定位`
    const rows=found.map(compact).join('')+extras.map(i=>`<div class="line"><button class="jump" data-page="${i}">${icon(i)}${names[i]}<span class="trigger">›</span></button></div>`).join('')
    html=rows?panel(rows):empty('没有匹配项，请换个关键词')

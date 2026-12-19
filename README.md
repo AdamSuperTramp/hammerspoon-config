@@ -49,7 +49,7 @@ Air 的切源、桌面、音量键和静音使用配对 USB 的 usb_source.py，
 
 ### Hammerspoon 功能中心
 
-在 macbook 或 mac-mini 配置下执行 `tools/center/build.sh`，重启 Hammerspoon 后左击锤子直达「Hammerspoon」，右击打开精简菜单，Hammerspoon 前台按 ⌘, 打开功能中心。右键保留「原生偏好设置…」和重新加载入口。菜单扩展使用 /Applications/Hammerspoon.app 内的 LuaSkin 和 menuBarMenu，窗口使用系统 AppKit、WebKit。窗口程序位于忽略目录 .state。黄色按钮或 ⌘M 可最小化。点击 Dock 中的「Hammerspoon 功能中心」或用 ⌘Tab 切回可找回原窗口。关窗或 ⌘Q 时会等待最后一次写入完成，退出后图标消失。菜单扩展在进程内只加载一次，更新菜单源码后需重新构建并重启 Hammerspoon。升级 Hammerspoon 后如菜单不可用，重新构建并重启 Hammerspoon。也可在控制台运行 `showAirCenter()`。
+在 macbook 或 mac-mini 配置下执行 `tools/center/build.sh`，重启 Hammerspoon 后左击锤子直达「Hammerspoon」，右击打开精简菜单，Hammerspoon 前台按 ⌘, 打开功能中心。右键保留「原生偏好设置…」和重新加载入口。从启动台、访达或 Dock 再次打开运行中的 Hammerspoon 时直接打开功能中心，不再弹出控制台；正常启动或登录自启不打开窗口。入口通过 `hs.openConsoleOnDockClick(false)` 和 `hs.dockIconClickCallback` 注册，不添加监听。要恢复控制台，可在控制台执行 `hs.openConsoleOnDockClick(true)` 并移除 `init.lua` 的 `air-reopen` 调用后重载。菜单扩展使用 /Applications/Hammerspoon.app 内的 LuaSkin 和 menuBarMenu，窗口使用系统 AppKit、WebKit。窗口程序位于忽略目录 .state。黄色按钮或 ⌘M 可最小化。点击 Dock 中的「Hammerspoon 功能中心」或用 ⌘Tab 切回可找回原窗口。关窗或 ⌘Q 时会等待最后一次写入完成，退出后图标消失。菜单扩展在进程内只加载一次，更新菜单源码后需重新构建并重启 Hammerspoon。升级 Hammerspoon 后如菜单不可用，重新构建并重启 Hammerspoon。也可在控制台运行 `showAirCenter()`。
 
 - mini 提供鼠标、访达缩放和取字设置。显示器快捷键列入速查，局域网控制和键鼠唤醒状态列入运行状态，沿用 mini 主机配置。
 - 「功能总览」可按开关筛选。速查按侧栏分类分组。点总览、快捷键或搜索结果定位到具体功能。六个分类共用连续滚动列表，悬停标题旁的 ⓘ 查看补充条件，点击固定，按 Esc 关闭。偏离默认值时可用开关左侧的 ↺ 恢复单项默认值。编辑单项时只更新对应设置卡片。运行状态优先列出异常，在打开或手动刷新时读取，未向设备发送测试命令。

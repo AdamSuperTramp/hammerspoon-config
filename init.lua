@@ -88,4 +88,7 @@ if prefs then
         print("Air settings menu unavailable", menu)
         hs.alert.show("功能设置菜单未加载，请运行 tools/center/build.sh")
     end
+    -- Reopening the running app from Launchpad, Finder or the Dock opens the
+    -- feature center instead of Hammerspoon's console. Fresh launches stay quiet.
+    assert(loadfile(root .. "/modules/air-reopen.lua"))(hs, showAirCenter)
 end
