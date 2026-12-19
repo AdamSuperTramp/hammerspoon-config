@@ -124,6 +124,7 @@ local function volume(keyName, code, body)
     assert(write.path=="/opt/homebrew/bin/python3" and write.args[2]=="/fake/usb_source.py")
     assert(write.args[3]==(keyName=="SOUND_UP" and "volume-up" or "volume-down"))
     assert(tonumber(write.args[4])==now)
+    assert(write.args[5]=="2")
     write.done(code,body,"")
     write.done(code,body,"")
 end

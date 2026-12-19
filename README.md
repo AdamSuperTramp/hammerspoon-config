@@ -31,7 +31,7 @@ scripts/activate.sh
 
 **外部依赖**。此仓库不包含设备发现、配对、网络凭据及硬件控制器。只有已有兼容实现时才启用显示器配置。两端需要在 Hammerspoon 配置目录提供可执行的 redmi-discover.sh 和 redmi_monitor.py 及其依赖。发现脚本应在操作前核对目标身份，失败时返回非零值。Air 还依赖 Homebrew Python 3、controller 目录下的 usb_brightness.py、usb_source.py 和可执行的 usb_wake.py。具体参数与返回值见 [Air](profiles/macbook.lua)、[mini](profiles/mac-mini.lua) 和 [音量队列](integrations/volume.lua)。
 
-Air 的切源、桌面、音量键和静音使用配对 USB 的 usb_source.py，失败不转局域网。Air 的 F11/F12 未静音时每次调 2 级，静音时保持原按键行为。插入目标显示器 USB 时，若显示器已亮且不在 USB-C，会通过同一脚本切到 USB-C；只在现有 USB 事件中检查一次，不做轮询，可在功能中心关闭。合盖、拔线仍需网络。两台主机的 trioPrefix 均可选，供菜单栏应用接收音量与背光变更通知。
+Air 的切源、桌面、音量键和静音使用配对 USB 的 usb_source.py，失败不转局域网。Air 的 F11/F12 未静音时按功能中心「音量与静音 → 步长」调整（默认 2 级），静音时保持原按键行为。插入目标显示器 USB 时，若显示器已亮且不在 USB-C，会通过同一脚本切到 USB-C；只在现有 USB 事件中检查一次，不做轮询，可在功能中心关闭。合盖、拔线仍需网络。两台主机的 trioPrefix 均可选，供菜单栏应用接收音量与背光变更通知。
 
 ## 验证
 

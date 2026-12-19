@@ -215,7 +215,7 @@ const fields={
   mouseHorizontal:['Shift 横向滚动'],mouseZoom:['Control 缩放网页、图片和 PDF'],
   ocrKey:['快捷键',x=>'⇧ ⌘ '+x],duration:['提示时长',x=>x+' 秒'],sound:['提示音'],
   finderModifier:['修饰键',x=>x==='ctrl'?'⌃ Control':'⌥ Option'],finderStep:['缩放幅度',x=>x+' px'],reverse:['反向缩放'],
-  brightnessStep:['调节幅度',x=>x+'%'],firstKey:['快捷键组',x=>'⌃ '+x+' – '+(x+3)]
+  brightnessStep:['调节幅度',x=>x+'%'],volumeStep:['步长',x=>x+' 级'],firstKey:['快捷键组',x=>'⌃ '+x+' – '+(x+3)]
 }
 function toggle(k,name){
   return `<input type="checkbox" role="switch" aria-label="${name}" data-key="${k}" ${v[k]?'checked':''}>`
@@ -243,7 +243,7 @@ function features(){
     [4,'sources','输入源切换','通过 USB 切换信号源或返回米家桌面，并通知 Mac 看板刷新。',gate||ready,source,['firstKey']],
     [4,'autoSource','插线自动切 USB-C','Air 接上显示器 USB 后，屏幕已亮且不在 USB-C 时自动切到 USB-C。',s.autoSource?ok('已加载'):bad('未加载')],
     [4,'brightness','背光调节','⌃ F1 调暗，⌃ F2 调亮，长按可连续调节。',display||ready,[['调暗','⌃ F1'],['调亮','⌃ F2']],['brightnessStep']],
-    [5,'volume','音量与静音','通过 USB 每次调 2 级，支持连续按键和静音；静音时保持原按键行为。',display||(!s.audio?state('其他音频输出'):ready),[['调整音量','音量 − / +'],['静音','静音键']]],
+    [5,'volume','音量与静音','通过 USB 每次调 '+(v.volumeStep||2)+' 级，支持连续按键和静音；静音时保持原按键行为。',display||(!s.audio?state('其他音频输出'):ready),[['调整音量','音量 − / +'],['静音','静音键']],['volumeStep']],
     [5,'autoAudio','自动切换音频','连接显示器时，将内建扬声器输出切到显示器。',s.cable?(!s.screen?state('等待外屏'):!s.usb?state('等待 USB'):ok('已加载')):bad('未加载')],
     [6,'dockAnchor','固定 Dock','双屏时将 Dock 留在内屏。',s.anchor==='active'?ok('运行中'):s.anchor==='idle'?state('等待适用布局'):bad('未加载')],
     [6,'dockGap','窗口恢复','开盖后修复 Dock 移动留下的窗口底部空隙。',s.gap==='active'?ok('跟踪中'):s.gap==='idle'?state('等待适用布局'):bad('未加载')],
@@ -302,7 +302,7 @@ const hints={
  sources:['信号源 Mac看板 切屏 切源 显示器输入源 HDMI Type-C USB-C','需连接显示器 USB。返回电视桌面还需 Mac 识别到外屏。'],
  autoSource:['自动切源 插线 接入 USB-C 显示器信号','只在插入目标 USB 时检查一次；显示器未亮或已处于 USB-C 时不操作。'],
  brightness:['硬件背光 显示器亮度 调亮 调暗 屏幕','需连接显示器 USB，并让 Mac 识别到外屏。'],
- volume:['声音 喇叭','仅在声音输出到显示器时生效。使用耳机时，按键仍控制耳机。'],
+ volume:['声音 喇叭','仅在声音输出到显示器时生效。使用耳机时，按键仍控制耳机。静音时沿用原来的音量键行为。'],
  autoAudio:['自动选择显示器音频 耳机 输出','使用耳机时不切换。手动更改输出后，本次连接期间会保留你的选择。'],
  dockAnchor:['程序坞 固定位置','适用于内屏为主屏、外屏在上方且 Dock 位于底部的布局。'],
  dockGap:['程序坞 空白 窗口布局 间隙','仅恢复能确认原位置的窗口，跳过手动调整过的窗口。'],

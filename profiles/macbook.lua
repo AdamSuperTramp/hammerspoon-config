@@ -224,7 +224,7 @@ local function runMonitorCommand(command, repeated)
 end
 
 local runVolumeCommand, clearVolumeQueue, releaseVolume = assert(loadfile(root .. "/integrations/volume.lua"))(
-    hs, config.controller, runTask, note, trim, showControlError, shortcutAllowed, notify, adjustments)
+    hs, config.controller, runTask, note, trim, showControlError, shortcutAllowed, notify, adjustments, config)
 
 -- A USB wake is one-way and independent of any outstanding Mi Home response.
 -- Keep only the latest physical event. Retry only before any possible write.

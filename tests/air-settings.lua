@@ -14,9 +14,14 @@ assert(not loadPrefs({autoSource=false}).values.autoSource)
 local v=p.values
 v.volume=false
 v.brightnessStep=15
+v.volumeStep=3
 v.finderStep=20
-assert(p.save(v) and not stored.volume and stored.brightnessStep==15 and stored.autoAudio==nil)
+assert(p.save(v) and not stored.volume and stored.brightnessStep==15 and stored.volumeStep==3 and stored.autoAudio==nil)
 assert(loadPrefs({}).values.finderStep==20)
+assert(loadPrefs({}).values.volumeStep==3)
+v.volumeStep=4
+assert(not p.save(v))
+v.volumeStep=3
 v.controller="other"
 assert(not p.save(v))
 v.controller=nil
@@ -24,7 +29,9 @@ v.finderStep=1000
 assert(not p.save(v) and not p.save({volume=true}))
 stored.finderStep=1000
 stored.sound=1
-assert(loadPrefs({}).values.finderStep==12 and loadPrefs({}).values.sound==true)
+stored.volumeStep=4
+assert(loadPrefs({}).values.finderStep==12 and loadPrefs({}).values.sound==true
+    and loadPrefs({}).values.volumeStep==2)
 assert(p.save(p.defaults) and stored==nil)
 local _,_,commands=assert(loadfile(root.."/modules/keys.lua"))(hs,5)
 assert(commands[hs.keycodes.map["5"]]=="source-usbc" and commands[hs.keycodes.map["8"]]=="home")
@@ -51,14 +58,15 @@ for k,value in pairs(current.values) do nextVals[k]=value end
 nextVals.finderStep=4
 nextVals.sound=false
 local success,mode=current.apply(nextVals)
-assert(success and mode=="live" and host.finderStep==4 and not host.sound)
+assert(success and mode=="live" and host.finderStep==4 and not host.sound and host.volumeStep==2)
 nextVals.mouseFix=true
+nextVals.volumeStep=5
 local calls=0
 local function applyRuntime(changed)
     calls=calls+1
-    assert(changed.mouseFix and changed.dockGap and changed.mouseReverse and changed.mouse4Click)
+    assert(changed.mouseFix and changed.dockGap and changed.mouseReverse and changed.mouse4Click and changed.volumeStep)
     assert(not changed.sound and not changed.finderStep)
-    assert(host.mouseFix and host.dockGap and not host.mouseReverse)
+    assert(host.mouseFix and host.dockGap and not host.mouseReverse and host.volumeStep==5)
 end
 nextVals.dockGap=true
 nextVals.mouseReverse=false
@@ -81,7 +89,8 @@ stored={volume=false,dockGap=true,mouseFix=true,finderStep=4}
 local miniConfig={profile="mac-mini",inputWake=true}
 local mini=loadPrefs(miniConfig)
 assert(mini.values.mouseFix and mini.values.finderStep==4 and miniConfig.inputWake)
-assert(mini.values.volume==nil and mini.values.dockGap==nil and mini.values.inputWake==nil and mini.values.autoSource==nil)
+assert(mini.values.volume==nil and mini.values.volumeStep==nil and mini.values.dockGap==nil
+    and mini.values.inputWake==nil and mini.values.autoSource==nil)
 mini.values.volume=false
 assert(not mini.save(mini.values))
 return "PASS host-scoped preferences, grouped live updates, rollback and validation"

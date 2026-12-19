@@ -8,7 +8,7 @@ local defaults = {
     mouse3Hold="none", mouse4Hold="none", mouse5Hold="ctrl+a",
     finderZoom=config.finderZoom ~= false, finderModifier="ctrl", finderStep=12, reverse=false,
     ocr=true, ocrKey="A", sound=true, duration=1.5,
-    sources=true, firstKey=1, brightness=true, brightnessStep=5, volume=true,
+    sources=true, firstKey=1, brightness=true, brightnessStep=5, volume=true, volumeStep=2,
     autoAudio=not not config.autoAudio, speakerMode=not not config.speakerMode,
     autoSource=config.autoSource ~= false,
     dockGap=not not config.dockGap, dockAnchor=not not config.dockAnchor,
@@ -16,11 +16,11 @@ local defaults = {
 local options = {
     mouseSpeed={1,2,3},
     finderModifier={"ctrl","alt"}, finderStep={4,8,12,16,20,24}, ocrKey={"A","R","T","X","Z"},
-    duration={0.8,1.5,2,3}, firstKey={1,5}, brightnessStep={5,10,15,20},
+    duration={0.8,1.5,2,3}, firstKey={1,5}, brightnessStep={5,10,15,20}, volumeStep={1,2,3,5,10},
 }
 if config.profile == "mac-mini" then
     -- The mini profile owns its existing LAN controls and wake behaviour.
-    for _, key in ipairs({"sources", "firstKey", "brightness", "brightnessStep", "volume",
+    for _, key in ipairs({"sources", "firstKey", "brightness", "brightnessStep", "volume", "volumeStep",
                           "autoAudio", "speakerMode", "autoSource", "dockGap", "dockAnchor"}) do
         defaults[key], options[key] = nil, nil
     end
