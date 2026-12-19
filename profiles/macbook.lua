@@ -14,6 +14,8 @@ local notify = assert(loadfile(root .. "/integrations/status-trio.lua"))(hs, con
 local MONITOR_AUDIO_UID = config.audioUID
 local AUTO_MONITOR_AUDIO = config.autoAudio
 local AUTO_SPEAKER_MODE = config.speakerMode
+local AUTO_SOURCE = config.autoSource
+local AUTO_SOURCE_COMMAND = "source-usbc-auto"
 local REPAIR_DOCK_GAP = config.dockGap
 local ANCHOR_DOCK = config.dockAnchor
 local TRACK_LID = AUTO_SPEAKER_MODE or REPAIR_DOCK_GAP
@@ -383,9 +385,9 @@ local function configureWatchers()
     if usbWatcher then usbWatcher:stop(); usbWatcher=nil end
     if wakeWatcher then wakeWatcher:stop(); wakeWatcher=nil end
     if wakeTimer then wakeTimer:stop(); wakeTimer=nil end
-    if TRACK_LID or AUTO_MONITOR_AUDIO then
+    if TRACK_LID or AUTO_MONITOR_AUDIO or AUTO_SOURCE then
         attached = monitorUSBConnected()
-        usbWatcher = hs.usb.watcher.new(function(device)
+        local function handleUSB(device)
             if not isMonitorUSB(device) then return end
             if device.eventType == "added" then
                 attached = true
@@ -397,6 +399,7 @@ local function configureWatchers()
                 selectMonitorAudio(1)
                 windowEvent("usb")
                 if lastLid == "No" then windowEvent("layout") end
+                if AUTO_SOURCE then runMonitorCommand(AUTO_SOURCE_COMMAND) end
             elseif device.eventType == "removed" and attached then
                 attached = false
                 resetAudioSelection()
@@ -407,8 +410,12 @@ local function configureWatchers()
                 if AUTO_SPEAKER_MODE then runMonitorCommand("speaker-unplug") end
                 windowEvent("usb")
             end
-        end)
+        end
+        redmiUSBEvent = handleUSB
+        usbWatcher = hs.usb.watcher.new(handleUSB)
         usbWatcher:start()
+    else
+        redmiUSBEvent = nil
     end
     if TRACK_LID then
         local function checkOpen()
@@ -450,7 +457,8 @@ configureWatchers()
 local mediaCommands, controlOnly, rawCommands = assert(loadfile(root .. "/modules/keys.lua"))(hs, config.firstKey)
 function airMonitorStatus()
     return {usb=monitorUSBConnected(), screen=monitorConnected, audio=isTVAudioSelected(),
-        pending=not not (monitorBusy or wakeTask or pendingLight or lightTimer or activeDark)}
+        pending=not not (monitorBusy or wakeTask or pendingLight or lightTimer or activeDark),
+        autoSource=not not (AUTO_SOURCE and redmiUSBWatcher)}
 end
 
 redmiMediaKeyTap = hs.eventtap.new(
@@ -519,8 +527,8 @@ redmiMediaKeyTap = hs.eventtap.new(
 
 redmiMediaKeyTap:start()
 
--- Automatic input selection is disabled on both hosts.
--- Do not load redmi_autosource without explicit authorization.
+-- Automatic input selection is Air-only and follows the existing USB watcher.
+-- Do not load the old polling redmi_autosource module.
 
 -- Reconfigure only affected bindings. A settings edit is never a lid or USB event.
 return function(changed)
@@ -531,13 +539,13 @@ return function(changed)
         resetAudioSelection()
         AUTO_MONITOR_AUDIO=config.autoAudio
     end
-    AUTO_SPEAKER_MODE,REPAIR_DOCK_GAP,ANCHOR_DOCK=config.speakerMode,config.dockGap,config.dockAnchor
+    AUTO_SPEAKER_MODE,REPAIR_DOCK_GAP,ANCHOR_DOCK,AUTO_SOURCE=config.speakerMode,config.dockGap,config.dockAnchor,config.autoSource
     local wasTracking=TRACK_LID
     TRACK_LID=AUTO_SPEAKER_MODE or REPAIR_DOCK_GAP
     if changed.dockGap or changed.dockAnchor then
         configureWindows(changed.dockGap,changed.dockAnchor)
     end
-    if wasTracking~=TRACK_LID or changed.autoAudio then
+    if wasTracking~=TRACK_LID or changed.autoAudio or changed.autoSource then
         lastLid=TRACK_LID and lidState() or nil
         seenOpen=math.max(lidOpenTime(),math.floor(hs.timer.secondsSinceEpoch()))
         configureWatchers()

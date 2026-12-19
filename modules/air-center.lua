@@ -15,6 +15,7 @@ local function snapshot()
         finder=finderZoom and (finderZoom.enabled() and "active" or "idle") or "off",
         anchor=anchor and (anchor.active and "active" or "idle") or "off",
         gap=gap and (gap.tracking and "active" or "idle") or "off",
+        autoSource=not not monitor.autoSource,
         wake=mini and monitor.wake or redmiWakeWatcher~=nil, cable=redmiUSBWatcher~=nil,
         entry=airCenterMenu ~= nil
     }
@@ -42,7 +43,7 @@ local function receive(data)
     if (v.ocr~=old.ocr or v.ocrKey~=old.ocrKey) and screenOCRBusy and screenOCRBusy() then
         return reply("warn","取字进行中，请稍后再改快捷键")
     end
-    if not mini and (v.speakerMode~=old.speakerMode or v.autoAudio~=old.autoAudio or v.dockGap~=old.dockGap)
+    if not mini and (v.speakerMode~=old.speakerMode or v.autoAudio~=old.autoAudio or v.dockGap~=old.dockGap or v.autoSource~=old.autoSource)
         and (redmiDiagnostics().busy or airMonitorStatus().pending) then
         return reply("warn","显示器任务正在执行，请稍后再试")
     end

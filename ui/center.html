@@ -241,6 +241,7 @@ function features(){
   const source=['USB-C','HDMI 1','HDMI 2','电视桌面'].map((n,i)=>[n,'⌃ '+(v.firstKey+i)])
   return [...common,
     [4,'sources','输入源切换','通过 USB 切换信号源或返回米家桌面，并通知 Mac 看板刷新。',gate||ready,source,['firstKey']],
+    [4,'autoSource','插线自动切 USB-C','Air 接上显示器 USB 后，屏幕已亮且不在 USB-C 时自动切到 USB-C。',s.autoSource?ok('已加载'):bad('未加载')],
     [4,'brightness','背光调节','⌃ F1 调暗，⌃ F2 调亮，长按可连续调节。',display||ready,[['调暗','⌃ F1'],['调亮','⌃ F2']],['brightnessStep']],
     [5,'volume','音量与静音','通过 USB 调节显示器音量，支持连续按键和静音。',display||(!s.audio?state('其他音频输出'):ready),[['调整音量','音量 − / +'],['静音','静音键']]],
     [5,'autoAudio','自动切换音频','连接显示器时，将内建扬声器输出切到显示器。',s.cable?(!s.screen?state('等待外屏'):!s.usb?state('等待 USB'):ok('已加载')):bad('未加载')],
@@ -299,6 +300,7 @@ const hints={
  mouseFix:['鼠标 中键 侧键 自定义 按键 双击 长按 鼠标滚轮 横向 缩放','反转滚轮不改变面板按物理方向调节的行为。原版 Mac Mouse Fix 启用时自动让出控制。长按 250 毫秒，仅设置双击时等待 260 毫秒。全局缩放需要应用支持双指缩放。'],
  finderZoom:['Finder 图片大小 鼠标 滚轮 图标大小','在访达按 ⌘ 1 切到图标视图，再选「显示」→「显示状态栏」。'],
  sources:['信号源 Mac看板 切屏 切源 显示器输入源 HDMI Type-C USB-C','需连接显示器 USB。返回电视桌面还需 Mac 识别到外屏。'],
+ autoSource:['自动切源 插线 接入 USB-C 显示器信号','只在插入目标 USB 时检查一次；显示器未亮或已处于 USB-C 时不操作。'],
  brightness:['硬件背光 显示器亮度 调亮 调暗 屏幕','需连接显示器 USB，并让 Mac 识别到外屏。'],
  volume:['声音 喇叭','仅在声音输出到显示器时生效。使用耳机时，按键仍控制耳机。'],
  autoAudio:['自动选择显示器音频 耳机 输出','使用耳机时不切换。手动更改输出后，本次连接期间会保留你的选择。'],

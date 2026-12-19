@@ -10,6 +10,7 @@ local defaults = {
     ocr=true, ocrKey="A", sound=true, duration=1.5,
     sources=true, firstKey=1, brightness=true, brightnessStep=5, volume=true,
     autoAudio=not not config.autoAudio, speakerMode=not not config.speakerMode,
+    autoSource=config.autoSource ~= false,
     dockGap=not not config.dockGap, dockAnchor=not not config.dockAnchor,
 }
 local options = {
@@ -20,7 +21,7 @@ local options = {
 if config.profile == "mac-mini" then
     -- The mini profile owns its existing LAN controls and wake behaviour.
     for _, key in ipairs({"sources", "firstKey", "brightness", "brightnessStep", "volume",
-                          "autoAudio", "speakerMode", "dockGap", "dockAnchor"}) do
+                          "autoAudio", "speakerMode", "autoSource", "dockGap", "dockAnchor"}) do
         defaults[key], options[key] = nil, nil
     end
 end

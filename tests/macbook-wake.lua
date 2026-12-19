@@ -198,7 +198,7 @@ assert(#signals == previousSignals + 2)
 assert(key("BRIGHTNESS_UP",{ctrl=true,fn=true}) and tasks[#tasks].args[2]=="brightness-up")
 tasks[#tasks].done(0,"brightness=45","")
 local before=#tasks
-local disabled={audioUID="test", subnet="192.0.2", controller="/fake", dockGap=true,
+local disabled={trioPrefix="org.example.panel.", audioUID="test", subnet="192.0.2", controller="/fake", dockGap=true,
     sources=false, volume=false, brightness=false, speakerMode=false, brightnessStep=15}
 local apply=assert(loadfile(root.."/profiles/macbook.lua","t",env))(root,disabled)
 assert(not raw("1") and not raw("f2") and not key("BRIGHTNESS_UP",{ctrl=true}))
@@ -217,4 +217,35 @@ apply({speakerMode=true})
 assert(env.redmiUSBWatcher and env.redmiWakeWatcher and #tasks==before)
 disabled.brightness=true
 assert(raw("f2") and tasks[#tasks].args[3]=="3")
-return "PASS confirmed volume notifications, audio routing, USB volume guards, lid, missed close, delayed assertion, closed USB, coalescing, fast replug, dark in flight, bounded retries"
+tasks[#tasks].done(0,"brightness=40","")
+
+-- Auto USB-C source is only wired into the existing USB added event.
+disabled.autoSource=true
+apply({autoSource=true})
+disabled.speakerMode=false
+apply({speakerMode=false})
+assert(env.redmiUSBEvent and env.redmiUSBWatcher)
+local autoStart=#tasks
+attach(false)
+assert(#tasks==autoStart, "unplugging must not switch source")
+attach(true)
+assert(#tasks==autoStart+1)
+assert(tasks[#tasks].args[2]=="/fake/usb_source.py" and tasks[#tasks].args[3]=="source-usbc-auto")
+local autoSignals=#signals
+tasks[#tasks].done(0,"unchanged=usbc","")
+assert(#signals==autoSignals)
+attach(true)
+assert(tasks[#tasks].args[3]=="source-usbc-auto")
+tasks[#tasks].done(0,"unchanged=asleep","")
+assert(#signals==autoSignals)
+attach(true)
+assert(tasks[#tasks].args[3]=="source-usbc-auto")
+tasks[#tasks].done(0,"source=USB-C","")
+assert(#signals==autoSignals+1 and signals[#signals][1]=="org.example.panel.signalChanged")
+disabled.autoSource=false
+apply({autoSource=true})
+assert(not rawget(env,"redmiUSBWatcher") and not rawget(env,"redmiUSBEvent"))
+local autoStopped=#tasks
+attach(false); attach(true)
+assert(#tasks==autoStopped, "disabled auto source must not react to USB")
+return "PASS confirmed volume notifications, audio routing, USB volume guards, lid, missed close, delayed assertion, closed USB, coalescing, fast replug, dark in flight, bounded retries, auto source"

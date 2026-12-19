@@ -9,7 +9,8 @@ setmetatable(env,{__index=_G})
 local loadPrefs=assert(loadfile(root.."/core/air-settings.lua","t",env))
 local config={autoAudio=true, finderZoom=false, controller="private"}
 local p=loadPrefs(config)
-assert(not p.values.finderZoom and p.values.autoAudio and not p.values.controller)
+assert(not p.values.finderZoom and p.values.autoAudio and p.values.autoSource and not p.values.controller)
+assert(not loadPrefs({autoSource=false}).values.autoSource)
 local v=p.values
 v.volume=false
 v.brightnessStep=15
@@ -80,7 +81,7 @@ stored={volume=false,dockGap=true,mouseFix=true,finderStep=4}
 local miniConfig={profile="mac-mini",inputWake=true}
 local mini=loadPrefs(miniConfig)
 assert(mini.values.mouseFix and mini.values.finderStep==4 and miniConfig.inputWake)
-assert(mini.values.volume==nil and mini.values.dockGap==nil and mini.values.inputWake==nil)
+assert(mini.values.volume==nil and mini.values.dockGap==nil and mini.values.inputWake==nil and mini.values.autoSource==nil)
 mini.values.volume=false
 assert(not mini.save(mini.values))
 return "PASS host-scoped preferences, grouped live updates, rollback and validation"

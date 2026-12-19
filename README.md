@@ -23,15 +23,15 @@ scripts/activate.sh
 
 | 配置 | 行为 |
 | --- | --- |
-| macbook | USB 在场时放行切源，音量键还要求显示器在线且音频 UID 匹配。可选自动音频、合盖熄屏、开盖唤醒及 Dock 调整 |
+| macbook | USB 在场时放行切源，音量键还要求显示器在线且音频 UID 匹配。可选自动音频、插线自动切 USB-C、合盖熄屏、开盖唤醒及 Dock 调整 |
 | mac-mini | 设置 hdmiAudioUID 后按精确输出标识判断媒体键，未设置时按名称判断。Control 组合键全局生效，可选键鼠唤醒 |
 | 未指定 | 仅在已构建时注册 OCR |
 
 两端均使用 Control + F1/F2 调整硬件背光，Control + 1/2/3 切到 USB-C、HDMI 1、HDMI 2，Control + 4 打开电视桌面。Dock 模块面向内屏为主屏、Mi Monitor 为外屏且底部 Dock 常显的布局，锚定逻辑参考 [DockAnchor](https://github.com/bwya77/DockAnchor)。
 
-**外部依赖**。此仓库不包含设备发现、配对、网络凭据及硬件控制器。只有已有兼容实现时才启用显示器配置。两端需要在 Hammerspoon 配置目录提供可执行的 redmi-discover.sh 和 redmi_monitor.py 及其依赖。发现脚本应在操作前核对目标身份，失败时返回非零值。Air 还依赖 Homebrew Python 3、controller 目录下的 usb_brightness.py 和可执行的 usb_wake.py。具体参数与返回值见 [Air](profiles/macbook.lua)、[mini](profiles/mac-mini.lua) 和 [音量队列](integrations/volume.lua)。
+**外部依赖**。此仓库不包含设备发现、配对、网络凭据及硬件控制器。只有已有兼容实现时才启用显示器配置。两端需要在 Hammerspoon 配置目录提供可执行的 redmi-discover.sh 和 redmi_monitor.py 及其依赖。发现脚本应在操作前核对目标身份，失败时返回非零值。Air 还依赖 Homebrew Python 3、controller 目录下的 usb_brightness.py、usb_source.py 和可执行的 usb_wake.py。具体参数与返回值见 [Air](profiles/macbook.lua)、[mini](profiles/mac-mini.lua) 和 [音量队列](integrations/volume.lua)。
 
-Air 的切源、桌面、音量键和静音使用配对 USB 的 usb_source.py，失败不转局域网。合盖、拔线仍需网络。两台主机的 trioPrefix 均可选，供菜单栏应用接收音量与背光变更通知。
+Air 的切源、桌面、音量键和静音使用配对 USB 的 usb_source.py，失败不转局域网。插入目标显示器 USB 时，若显示器已亮且不在 USB-C，会通过同一脚本切到 USB-C；只在现有 USB 事件中检查一次，不做轮询，可在功能中心关闭。合盖、拔线仍需网络。两台主机的 trioPrefix 均可选，供菜单栏应用接收音量与背光变更通知。
 
 ## 验证
 
