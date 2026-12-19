@@ -41,7 +41,7 @@ local function receive(data)
     if type(v)~="table" then return reply("warn","设置格式错误") end
     local old=prefs.values
     if (v.ocr~=old.ocr or v.ocrKey~=old.ocrKey) and screenOCRBusy and screenOCRBusy() then
-        return reply("warn","取字进行中，请稍后再改快捷键")
+        return reply("warn","OCR识别进行中，请稍后再改快捷键")
     end
     if not mini and (v.speakerMode~=old.speakerMode or v.autoAudio~=old.autoAudio or v.dockGap~=old.dockGap or v.autoSource~=old.autoSource)
         and (redmiDiagnostics().busy or airMonitorStatus().pending) then
@@ -50,7 +50,7 @@ local function receive(data)
     if v.ocr and type(v.ocrKey)=="string"
         and v.ocrKey:match("^[A-Z]$") and (not screenOCRHotkey or v.ocrKey~=prefs.values.ocrKey)
         and not hs.hotkey.assignable({"cmd","shift"},v.ocrKey:lower()) then
-        return reply("warn","取字快捷键已被占用，请换一个组合")
+        return reply("warn","OCR识别快捷键已被占用，请换一个组合")
     end
     local ok, saved, mode = pcall(prefs.apply,v,update)
     if mode=="recovery" then return reply("warn","恢复原设置失败，请检查运行状态") end

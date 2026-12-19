@@ -55,7 +55,7 @@ local function start(hs, config, zoom, capture, mouseWake)
     local function fire(action,button)
         if action=="none" then return end
         if action=="ocr" then
-            if capture then capture() else hs.alert.show("请先启用框选取字") end
+            if capture then capture() else hs.alert.show("请先启用 OCR识别") end
         elseif action=="native" then
             local pos=hs.mouse.absolutePosition()
             for _,kind in ipairs({t.otherMouseDown,t.otherMouseUp}) do
