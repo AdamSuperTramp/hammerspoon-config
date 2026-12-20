@@ -86,6 +86,16 @@ static bool magnify(Wheel *w, CGPoint location, int step) {
     return true;
 }
 
+static CGEventRef setLines(CGEventRef e, int lines, bool horizontal) {
+    CGEventSetIntegerValueField(e,kCGScrollWheelEventDeltaAxis1,horizontal?0:lines);
+    CGEventSetIntegerValueField(e,kCGScrollWheelEventDeltaAxis2,horizontal?lines:0);
+    CGEventSetDoubleValueField(e,kCGScrollWheelEventFixedPtDeltaAxis1,horizontal?0:lines);
+    CGEventSetDoubleValueField(e,kCGScrollWheelEventFixedPtDeltaAxis2,horizontal?lines:0);
+    CGEventSetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis1,horizontal?0:lines*10);
+    CGEventSetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis2,horizontal?lines*10:0);
+    return e;
+}
+
 static CGEventRef wheelEvent(CGEventTapProxy proxy, CGEventType type, CGEventRef e, void *ctx) {
     Wheel *w = ctx;
     if (type == kCGEventTapDisabledByTimeout) {
@@ -96,21 +106,21 @@ static CGEventRef wheelEvent(CGEventTapProxy proxy, CGEventType type, CGEventRef
     int64_t phase = CGEventGetIntegerValueField(e,kCGScrollWheelEventScrollPhase);
     int64_t momentum = CGEventGetIntegerValueField(e,kCGScrollWheelEventMomentumPhase);
     if (phase || momentum) return e;
-    if (CGEventGetIntegerValueField(e,kCGScrollWheelEventIsContinuous)) {
-        // UU remote and similar tools synthesize a mouse notch as a phase-less
-        // continuous event with huge point deltas. Treat only synthetic events
-        // as discrete notches so apps see one step; leave real precision
-        // devices (trackpads, smooth wheels) untouched.
-        int64_t source = CGEventGetIntegerValueField(e,kCGEventSourceUnixProcessID);
-        int64_t state = CGEventGetIntegerValueField(e,kCGEventSourceStateID);
-        if (!(source != 0 && state != 1)) return e;
-        CGEventSetIntegerValueField(e,kCGScrollWheelEventIsContinuous,0);
-    }
     const CGEventFlags mask = kCGEventFlagMaskControl | kCGEventFlagMaskAlternate |
         kCGEventFlagMaskCommand | kCGEventFlagMaskShift | kCGEventFlagMaskSecondaryFn;
     CGEventFlags flags = CGEventGetFlags(e) & mask;
     int64_t y = CGEventGetIntegerValueField(e,kCGScrollWheelEventDeltaAxis1);
     int64_t x = CGEventGetIntegerValueField(e,kCGScrollWheelEventDeltaAxis2);
+    if (CGEventGetIntegerValueField(e,kCGScrollWheelEventIsContinuous)) {
+        // A remote tool may inject hundreds of points for one notch.
+        // Limit only oversized synthetic packets, preserving sender direction.
+        int64_t points = CGEventGetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis1);
+        if (!w->speed || flags || x || CGEventGetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis2) ||
+            (points > -10 && points < 10) || !CGEventGetIntegerValueField(e,kCGEventSourceUnixProcessID) ||
+            CGEventGetIntegerValueField(e,kCGEventSourceStateID)==1) return e;
+        CGEventSetIntegerValueField(e,kCGScrollWheelEventIsContinuous,0);
+        return setLines(e,points>0 ? 1 : -1,false);
+    }
     if (y && !x && ((w->finder && flags==w->modifier) || (w->zoom && flags==kCGEventFlagMaskControl))) {
         int step = y>0 ? 1 : -1;
         if ([NSEvent eventWithCGEvent:e].directionInvertedFromDevice) step=-step;
@@ -136,13 +146,7 @@ static CGEventRef wheelEvent(CGEventTapProxy proxy, CGEventType type, CGEventRef
         CGEventSetIntegerValueField(e,inverted,!CGEventGetIntegerValueField(e,inverted));
     }
     if (horizontal) CGEventSetFlags(e,CGEventGetFlags(e)&~kCGEventFlagMaskShift);
-    CGEventSetIntegerValueField(e,kCGScrollWheelEventDeltaAxis1,horizontal?0:lines);
-    CGEventSetIntegerValueField(e,kCGScrollWheelEventDeltaAxis2,horizontal?lines:0);
-    CGEventSetDoubleValueField(e,kCGScrollWheelEventFixedPtDeltaAxis1,horizontal?0:lines);
-    CGEventSetDoubleValueField(e,kCGScrollWheelEventFixedPtDeltaAxis2,horizontal?lines:0);
-    CGEventSetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis1,horizontal?0:lines*10);
-    CGEventSetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis2,horizontal?lines*10:0);
-    return e;
+    return setLines(e,lines,horizontal);
 }
 
 static Wheel *get(lua_State *L) { return luaL_checkudata(L, 1, TYPE); }

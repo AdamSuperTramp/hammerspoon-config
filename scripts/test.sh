@@ -13,3 +13,4 @@ done
 mkdir -p .state
 swiftc tools/ocr/Layout.swift tests/ocr/main.swift -o .state/layout
 .state/layout
+sh tests/wheel.sh
