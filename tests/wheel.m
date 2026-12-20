@@ -25,13 +25,29 @@ static int packet(Wheel *w, int ms, int points, int phase, int momentum, bool pr
     return delta;
 }
 static void precision(int y, int x) {
-    CGEventRef e=CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitPixel,2,2*y,2*x);
+    CGEventRef e=CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitPixel,2,y,x);
     CGEventSetIntegerValueField(e,(CGEventField)137,0);
-    restorePrecision(e,2*y,2*x);
+    CGEventSetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis1,y);
+    CGEventSetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis2,x);
+    NSEvent *before=[NSEvent eventWithCGEvent:e];
+    double linesY=before.deltaY, linesX=before.deltaX;
+    CGEventTimestamp timestamp=CGEventGetTimestamp(e);
+    assert(uuScroll(e,y,x)==e && CGEventGetTimestamp(e)==timestamp);
     NSEvent *ns=[NSEvent eventWithCGEvent:e];
     assert(ns.hasPreciseScrollingDeltas && ns.directionInvertedFromDevice);
     assert(ns.scrollingDeltaY==y && ns.scrollingDeltaX==x);
-    assert(fabs(ns.deltaY-y/10.0)<0.001 && fabs(ns.deltaX-x/10.0)<0.001);
+    assert(ns.deltaY==linesY && ns.deltaX==linesX);
+    CFRelease(e);
+}
+
+static void remoteWheel(int lines, bool horizontal) {
+    int y=horizontal?0:120*lines, x=horizontal?120*lines:0;
+    CGEventRef e=CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitPixel,2,y,x);
+    CGEventSetIntegerValueField(e,(CGEventField)137,0);
+    uuScroll(e,y,x);
+    NSEvent *ns=[NSEvent eventWithCGEvent:e];
+    assert(!ns.hasPreciseScrollingDeltas && !ns.directionInvertedFromDevice);
+    assert(ns.scrollingDeltaY==y/120 && ns.scrollingDeltaX==x/120);
     CFRelease(e);
 }
 
@@ -60,6 +76,13 @@ int main(void) {
             precision(0,i);
             precision(i,-i);
         }
+        for (int i=-8;i<=8;i++) if (i) {
+            remoteWheel(i,false);
+            remoteWheel(i,true);
+        }
+        precision(119,0);
+        precision(121,0);
+        precision(120,2);
         testServer=true;
         w.mini=true;
         assert(packet(&w,470,36,0,0,true)==1); // unrelated process

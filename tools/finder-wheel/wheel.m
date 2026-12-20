@@ -102,17 +102,15 @@ static bool uuSender(pid_t pid) {
     return pid > 0 && proc_name(pid,name,sizeof(name)) > 0 && !strcmp(name,"UURemoteServer");
 }
 
-// Paired Air/mini traces show two injected points per source point and
-// no natural-scroll flag. Restore both without inventing phases or timers.
-static CGEventRef restorePrecision(CGEventRef e, int64_t dy, int64_t dx) {
-    int64_t y = dy / 2, x = dx / 2;
-    // Quartz derives other deltas when setting lines. Write points last.
-    CGEventSetIntegerValueField(e,kCGScrollWheelEventDeltaAxis1,y/10);
-    CGEventSetIntegerValueField(e,kCGScrollWheelEventDeltaAxis2,x/10);
-    CGEventSetDoubleValueField(e,kCGScrollWheelEventFixedPtDeltaAxis1,y/10.0);
-    CGEventSetDoubleValueField(e,kCGScrollWheelEventFixedPtDeltaAxis2,x/10.0);
-    CGEventSetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis1,y);
-    CGEventSetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis2,x);
+// The sender has already applied mouse reversal and acceleration.
+// Paired traces: one line arrives as 120 points, up to eight lines.
+// Leave pixel scrolling untouched except for UU's missing direction bit.
+static CGEventRef uuScroll(CGEventRef e, int64_t dy, int64_t dx) {
+    int64_t axis = dy ? dy : dx;
+    if (!(dx && dy) && axis && axis % 120 == 0 && axis >= -960 && axis <= 960) {
+        CGEventSetIntegerValueField(e,kCGScrollWheelEventIsContinuous,0);
+        return setLines(e,(int)(axis/120),dx!=0);
+    }
     CGEventSetIntegerValueField(e,(CGEventField)137,1);
     return e;
 }
@@ -137,11 +135,7 @@ static CGEventRef wheelEvent(CGEventTapProxy proxy, CGEventType type, CGEventRef
         if (!w->speed || flags || !source || CGEventGetIntegerValueField(e,kCGEventSourceStateID)==1) return e;
         int64_t points = CGEventGetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis1);
         int64_t across = CGEventGetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis2);
-        // Only the mini receiver compensates UU. Keep the large legacy
-        // mouse-notch packet on the discrete path.
-        if (w->mini && !(points % 2) && !(across % 2) &&
-            points > -960 && points < 960 && uuSender(source))
-            return restorePrecision(e,points,across);
+        if (w->mini && uuSender(source)) return uuScroll(e,points,across);
         if (x || across || (points > -10 && points < 10)) return e;
         CGEventSetIntegerValueField(e,kCGScrollWheelEventIsContinuous,0);
         return setLines(e,points>0 ? 1 : -1,false);
