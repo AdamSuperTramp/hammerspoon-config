@@ -1,6 +1,7 @@
 // Single HID tap, either Finder-only or shared by the Air mouse module.
 #import <AppKit/AppKit.h>
 #import <dlfcn.h>
+#import <libproc.h>
 #import <LuaSkin/LuaSkin.h>
 
 #define TYPE "finder.wheel"
@@ -9,7 +10,7 @@ typedef struct {
     int callback;
     CGEventFlags modifier;
     int speed, lastDirection;
-    bool reverse, horizontal, zoom, finder;
+    bool reverse, horizontal, zoom, finder, mini;
     uint64_t lastTick;
     CGEventRef gesture;
     CFRunLoopTimerRef end;
@@ -96,6 +97,26 @@ static CGEventRef setLines(CGEventRef e, int lines, bool horizontal) {
     return e;
 }
 
+static bool uuSender(pid_t pid) {
+    char name[64];
+    return pid > 0 && proc_name(pid,name,sizeof(name)) > 0 && !strcmp(name,"UURemoteServer");
+}
+
+// Paired Air/mini traces show two injected points per source point and
+// no natural-scroll flag. Restore both without inventing phases or timers.
+static CGEventRef restorePrecision(CGEventRef e, int64_t dy, int64_t dx) {
+    int64_t y = dy / 2, x = dx / 2;
+    // Quartz derives other deltas when setting lines. Write points last.
+    CGEventSetIntegerValueField(e,kCGScrollWheelEventDeltaAxis1,y/10);
+    CGEventSetIntegerValueField(e,kCGScrollWheelEventDeltaAxis2,x/10);
+    CGEventSetDoubleValueField(e,kCGScrollWheelEventFixedPtDeltaAxis1,y/10.0);
+    CGEventSetDoubleValueField(e,kCGScrollWheelEventFixedPtDeltaAxis2,x/10.0);
+    CGEventSetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis1,y);
+    CGEventSetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis2,x);
+    CGEventSetIntegerValueField(e,(CGEventField)137,1);
+    return e;
+}
+
 static CGEventRef wheelEvent(CGEventTapProxy proxy, CGEventType type, CGEventRef e, void *ctx) {
     Wheel *w = ctx;
     if (type == kCGEventTapDisabledByTimeout) {
@@ -112,12 +133,16 @@ static CGEventRef wheelEvent(CGEventTapProxy proxy, CGEventType type, CGEventRef
     int64_t y = CGEventGetIntegerValueField(e,kCGScrollWheelEventDeltaAxis1);
     int64_t x = CGEventGetIntegerValueField(e,kCGScrollWheelEventDeltaAxis2);
     if (CGEventGetIntegerValueField(e,kCGScrollWheelEventIsContinuous)) {
-        // A remote tool may inject hundreds of points for one notch.
-        // Limit only oversized synthetic packets, preserving sender direction.
+        pid_t source = (pid_t)CGEventGetIntegerValueField(e,kCGEventSourceUnixProcessID);
+        if (!w->speed || flags || !source || CGEventGetIntegerValueField(e,kCGEventSourceStateID)==1) return e;
         int64_t points = CGEventGetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis1);
-        if (!w->speed || flags || x || CGEventGetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis2) ||
-            (points > -10 && points < 10) || !CGEventGetIntegerValueField(e,kCGEventSourceUnixProcessID) ||
-            CGEventGetIntegerValueField(e,kCGEventSourceStateID)==1) return e;
+        int64_t across = CGEventGetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis2);
+        // Only the mini receiver compensates UU. Keep the large legacy
+        // mouse-notch packet on the discrete path.
+        if (w->mini && !(points % 2) && !(across % 2) &&
+            points > -960 && points < 960 && uuSender(source))
+            return restorePrecision(e,points,across);
+        if (x || across || (points > -10 && points < 10)) return e;
         CGEventSetIntegerValueField(e,kCGScrollWheelEventIsContinuous,0);
         return setLines(e,points>0 ? 1 : -1,false);
     }
@@ -213,9 +238,11 @@ int luaopen_finder_wheel(lua_State *L) {
 int luaopen_mouse_wheel(lua_State *L) {
     int speed = (int)luaL_checkinteger(L,3);
     luaL_argcheck(L,speed>=1 && speed<=3,3,"invalid speed");
+    bool mini = lua_toboolean(L,8);
     luaopen_finder_wheel(L);
     Wheel *w = lua_touserdata(L,-1);
     w->speed = speed;
+    w->mini = mini;
     w->reverse = lua_toboolean(L,4);
     w->horizontal = lua_toboolean(L,5);
     w->zoom = lua_toboolean(L,6);

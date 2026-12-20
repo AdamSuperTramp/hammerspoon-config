@@ -90,7 +90,7 @@ local function start(hs, config, zoom, capture, mouseWake)
     local wheel=install(function(step,x,y)
         return zoom.wheelStep(hs,config,step,x,y)
     end, config.finderModifier=="alt",config.mouseSpeed,config.mouseReverse,
-        config.mouseHorizontal,config.mouseZoom,config.finderZoom)
+        config.mouseHorizontal,config.mouseZoom,config.finderZoom,config.profile=="mac-mini")
     local paused, fallback
     local function stop()
         wheel:stop()

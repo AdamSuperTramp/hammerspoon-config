@@ -24,6 +24,17 @@ static int packet(Wheel *w, int ms, int points, int phase, int momentum, bool pr
     CFRelease(e);
     return delta;
 }
+static void precision(int y, int x) {
+    CGEventRef e=CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitPixel,2,2*y,2*x);
+    CGEventSetIntegerValueField(e,(CGEventField)137,0);
+    restorePrecision(e,2*y,2*x);
+    NSEvent *ns=[NSEvent eventWithCGEvent:e];
+    assert(ns.hasPreciseScrollingDeltas && ns.directionInvertedFromDevice);
+    assert(ns.scrollingDeltaY==y && ns.scrollingDeltaX==x);
+    assert(fabs(ns.deltaY-y/10.0)<0.001 && fabs(ns.deltaX-x/10.0)<0.001);
+    CFRelease(e);
+}
+
 int main(void) {
     @autoreleasepool {
         for (int speed=1; speed<=3; speed++) {
@@ -44,7 +55,14 @@ int main(void) {
         assert(packet(&w,30,7,1,0,true)==7);
         assert(packet(&w,40,6,0,1,true)==6);
         assert(packet(&w,50,5,0,0,true)==5);
+        for (int i=-100;i<=100;i++) {
+            precision(i,0);
+            precision(0,i);
+            precision(i,-i);
+        }
         testServer=true;
+        w.mini=true;
+        assert(packet(&w,470,36,0,0,true)==1); // unrelated process
         assert(packet(&w,480,5,0,0,true)==5);
         assert(packet(&w,490,30,2,0,true)==30);
         assert(packet(&w,500,-960,0,0,true)==-1);
