@@ -226,23 +226,44 @@ apply({autoSource=true})
 disabled.speakerMode=false
 apply({speakerMode=false})
 assert(env.redmiUSBEvent and env.redmiUSBWatcher)
+local marker
+env.io={open=function(path)
+    assert(path=="/fake/../../.state/redmi-attach")
+    return {write=function(_,token) marker=token; return true end,close=function() return true end}
+end}
+env.os=setmetatable({remove=function() marker=nil end},{__index=os})
 local autoStart=#tasks
-attach(false)
-assert(#tasks==autoStart, "unplugging must not switch source")
-attach(true)
-assert(#tasks==autoStart+1)
-assert(tasks[#tasks].args[2]=="/fake/usb_source.py" and tasks[#tasks].args[3]=="source-usbc-auto")
+attach(true); expect(autoStart) -- already attached on reload
+attach(false); attach(true); attach(true)
+expect(autoStart+1)
+assert(tasks[#tasks].args[2]=="/fake/usb_attach.py" and tasks[#tasks].args[4]=="check" and marker)
 local autoSignals=#signals
 tasks[#tasks].done(0,"unchanged=usbc","")
-assert(#signals==autoSignals)
-attach(true)
-assert(tasks[#tasks].args[3]=="source-usbc-auto")
-tasks[#tasks].done(0,"unchanged=asleep","")
-assert(#signals==autoSignals)
-attach(true)
-assert(tasks[#tasks].args[3]=="source-usbc-auto")
+assert(#signals==autoSignals and not marker)
+attach(true); expect(autoStart+1)
+attach(false); attach(true)
+tasks[#tasks].done(75,"",""); timers[0.35].fire()
+tasks[#tasks].done(75,"",""); timers[1.2].fire()
+tasks[#tasks].done(75,"","")
+expect(autoStart+4); assert(not marker)
+attach(false); attach(true)
+tasks[#tasks].done(75,"",""); attach(false); timers[0.35].fire()
+expect(autoStart+5); assert(not marker)
+disabled.speakerMode=true
+apply({speakerMode=true})
+attach(true); expect(autoStart+6)
+assert(tasks[#tasks].args[4]=="wake")
 tasks[#tasks].done(0,"source=USB-C","")
 assert(#signals==autoSignals+1 and signals[#signals][1]=="org.example.panel.signalChanged")
+attach(false); tasks[#tasks].done(0,"speaker=on","")
+attach(true)
+local running=tasks[#tasks]
+assert(marker and raw("6",false) and not marker)
+running.done(0,"source=USB-C","")
+assert(#signals==autoSignals+1)
+tasks[#tasks].done(0,"source=HDMI 1","")
+disabled.speakerMode=false
+apply({speakerMode=true})
 disabled.autoSource=false
 apply({autoSource=true})
 assert(not rawget(env,"redmiUSBWatcher") and not rawget(env,"redmiUSBEvent"))

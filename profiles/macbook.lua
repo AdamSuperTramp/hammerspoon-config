@@ -15,7 +15,7 @@ local MONITOR_AUDIO_UID = config.audioUID
 local AUTO_MONITOR_AUDIO = config.autoAudio
 local AUTO_SPEAKER_MODE = config.speakerMode
 local AUTO_SOURCE = config.autoSource
-local AUTO_SOURCE_COMMAND = "source-usbc-auto"
+local attachFile = config.controller .. "/../../.state/redmi-attach"
 local REPAIR_DOCK_GAP = config.dockGap
 local ANCHOR_DOCK = config.dockAnchor
 local TRACK_LID = AUTO_SPEAKER_MODE or REPAIR_DOCK_GAP
@@ -234,6 +234,7 @@ local windowEvent
 local function cancelLight()
     if activeDark then activeDark.recheck = nil end
     if lightTimer then lightTimer:stop(); lightTimer = nil end
+    if pendingLight and pendingLight.token then os.remove(attachFile) end
     pendingLight = nil
 end
 
@@ -243,7 +244,7 @@ local function startLight()
     if hs.timer.secondsSinceEpoch() - request.at >= 8 then return cancelLight() end
     local function retry()
         request.attempt = request.attempt + 1
-        local delay = ({0.35, 1.2, 2.5})[request.attempt]
+        local delay = (request.token and {0.35, 1.2} or {0.35, 1.2, 2.5})[request.attempt]
         if not delay then
             recordSpeaker(request.reason .. " USB unavailable")
             return cancelLight()
@@ -255,7 +256,12 @@ local function startLight()
     end
     if not monitorUSBConnected() then return retry() end
     wakeTask = true
-    runTask("usb-wake", wakePath, {tostring(request.at)}, 10, function(code, out, err)
+    local command, path, args = "usb-wake", wakePath, {tostring(request.at)}
+    if request.token then
+        command, path = "usb-attach", "/opt/homebrew/bin/python3"
+        args = {"-B", config.controller .. "/usb_attach.py", request.token, AUTO_SPEAKER_MODE and "wake" or "check"}
+    end
+    runTask(command, path, args, 10, function(code, out, err)
         wakeTask = nil
         local result = trim(code == 0 and out or err)
         local phases = code == 0 and (err or ""):match("start=%d+ms check=%d+ms") or nil
@@ -263,6 +269,10 @@ local function startLight()
             hs.timer.secondsSinceEpoch() - request.at, phases and (" "..phases) or ""))
         if pendingLight ~= request then return startLight() end
         if code == 75 then return retry() end
+        if request.token then
+            os.remove(attachFile)
+            if code == 0 and result == "source=USB-C" then notify("signalChanged") end
+        end
         pendingLight = nil
         if code == 0 then windowEvent("ready") end
         -- A previous dark command can finish after a fast reopen. Recheck
@@ -277,14 +287,26 @@ local function startLight()
 end
 
 local function requestLight(reason)
-    if not AUTO_SPEAKER_MODE then return end
-    if wakeTask and pendingLight then return end
+    local auto = reason == "USB" and AUTO_SOURCE
+    if not auto and not AUTO_SPEAKER_MODE then return end
+    if not auto and pendingLight and (wakeTask or pendingLight.token) then return end
     cancelLight()
     -- A new cable/open event supersedes any queued automatic screen-off.
     for i = #monitorQueue, 1, -1 do
         if monitorQueue[i].command:match("^speaker%-") then table.remove(monitorQueue, i) end
     end
-    pendingLight = {at = hs.timer.secondsSinceEpoch(), reason = reason, attempt = 0}
+    local at = hs.timer.secondsSinceEpoch()
+    local token
+    if auto then
+        -- A single event timestamp lets the panel, hotkeys and unplug invalidate
+        -- even a running helper between its initial read and the first write.
+        token = string.format("%.6f", at)
+        local file = io.open(attachFile, "w")
+        if not file then return recordSpeaker("USB attach state unavailable") end
+        local wrote = file:write(token)
+        if not file:close() or not wrote then os.remove(attachFile); return end
+    end
+    pendingLight = {at = at, reason = reason, attempt = 0, token = token}
     startLight()
 end
 
@@ -390,16 +412,16 @@ local function configureWatchers()
         local function handleUSB(device)
             if not isMonitorUSB(device) then return end
             if device.eventType == "added" then
+                if AUTO_SOURCE and attached then return end
                 attached = true
+                requestLight("USB")
                 if TRACK_LID then
-                    requestLight("USB")
                     -- Attaching in clamshell mode must not look like a later close.
                     lastLid = lidState() or lastLid
                 end
                 selectMonitorAudio(1)
                 windowEvent("usb")
                 if lastLid == "No" then windowEvent("layout") end
-                if AUTO_SOURCE then runMonitorCommand(AUTO_SOURCE_COMMAND) end
             elseif device.eventType == "removed" and attached then
                 attached = false
                 resetAudioSelection()
@@ -516,6 +538,7 @@ redmiMediaKeyTap = hs.eventtap.new(
                     and event:getProperty(hs.eventtap.event.properties.keyboardEventAutorepeat) == 1 then
                     return true
                 end
+                if not brightness and pendingLight and pendingLight.token then cancelLight() end
                 runMonitorCommand(command, brightness and event:getProperty(hs.eventtap.event.properties.keyboardEventAutorepeat) == 1)
                 return true
             end
@@ -532,6 +555,7 @@ redmiMediaKeyTap:start()
 
 -- Reconfigure only affected bindings. A settings edit is never a lid or USB event.
 return function(changed)
+    if (changed.autoSource or changed.speakerMode) and pendingLight and pendingLight.token then cancelLight() end
     if changed.firstKey then
         mediaCommands,controlOnly,rawCommands=assert(loadfile(root.."/modules/keys.lua"))(hs,config.firstKey)
     end
