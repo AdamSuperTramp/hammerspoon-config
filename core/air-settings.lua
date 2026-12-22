@@ -99,4 +99,10 @@ local function apply(changes, update)
     for k in pairs(values) do values[k]=changes[k] end
     return true,"live"
 end
-return {values=values, defaults=defaults, options=options, save=save, apply=apply}
+-- External preferences live with the mount and Finder, outside hs.settings.
+local fileOperations={}
+if config.profile=="macbook" then
+    fileOperations={status=true,open=true,reconnect=true,repair=true,show=true,hide=true,
+        enable=true,disable=true,auto=true,lan=true,vpn=true,default=true}
+end
+return {fileOperations=fileOperations, values=values, defaults=defaults, options=options, save=save, apply=apply}

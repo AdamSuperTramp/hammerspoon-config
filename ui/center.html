@@ -217,7 +217,37 @@ const fields={
   finderModifier:['修饰键',x=>x==='ctrl'?'⌃ Control':'⌥ Option'],finderStep:['缩放幅度',x=>x+' px'],reverse:['反向缩放'],
   brightnessStep:['调节幅度',x=>x+'%'],volumeStep:['步长',x=>x+' 级'],firstKey:['快捷键组',x=>'⌃ '+x+' – '+(x+3)]
 }
+let files={busy:true}
+const fileRoutes={auto:'自动选择',lan:'仅局域网',vpn:'仅星空组网'}
+function fileStatus(){
+ if(files.busy)return state(files.busy===true?'读取中':'处理中')
+ if(files.error)return bad('请检查')
+ if(!files.enabled)return state(files.active==='idle'?'已暂停':'已暂停新连接')
+ return files.active==='lan'?ok('家庭局域网'):files.active==='vpn'?ok('星空组网'):state('按需连接')
+}
+function fileRequest(operation){
+ if(files.busy)return
+ files.busy=operation
+ render()
+ post('miniFiles',{operation})
+}
+function fileSwitch(sidebar=false){
+ const on=sidebar?files.favorite:files.enabled
+ return '<input type="checkbox" role="switch" data-files="'+(sidebar?'favorite':'enabled')+'" aria-label="'+(sidebar?'访达个人收藏':'Mac mini 文件访问')+'" '+(on?'checked ':'')+(files.busy||!files.route?'disabled':'')+'>'
+}
+function fileCard(f,info){
+ const button=(op,text)=>'<button data-file-action="'+op+'" '+(files.busy?'disabled':'')+'>'+text+'</button>'
+ const reset=files.route&&(!files.enabled||files.route!=='auto')?button('default','恢复默认'):''
+ const choices=Object.entries(fileRoutes).map(([k,t])=>'<option value="'+k+'" '+(files.route===k?'selected':'')+'>'+t+'</option>').join('')
+ const note=files.error?'<p class="warn">'+files.error+'</p>':files.active!=='idle'&&files.route!=='auto'&&files.route!==files.active&&files.enabled?'<p>重新连接后使用所选线路。</p>':''
+ return '<article id="feature-miniFiles"><div class="row"><div class="featureTitle"><b>'+f.name+'</b>'+info+'</div><div class="right">'+reset+fileSwitch()+'</div></div>'+
+ '<p>'+f.desc+'</p>'+note+'<div class="row param">当前连接<div class="right">'+fileStatus()+button('status','刷新')+'</div></div>'+
+ (files.enabled?'<label class="param">访达个人收藏'+fileSwitch(true)+'</label>'+
+ '<label class="param">连接方式<select data-files="route" '+(files.busy?'disabled':'')+'>'+choices+'</select></label>'+
+ '<div class="row param"><div class="right">'+button('open','打开目录')+button('reconnect','重新连接')+button('repair','修复入口')+'</div></div>':'')+'</article>'
+}
 function toggle(k,name){
+  if(k==='miniFiles')return fileSwitch()
   return `<input type="checkbox" role="switch" aria-label="${name}" data-key="${k}" ${v[k]?'checked':''}>`
 }
 function control(k){
@@ -240,6 +270,7 @@ function features(){
   if(model.mini)return common
   const source=['USB-C','HDMI 1','HDMI 2','电视桌面'].map((n,i)=>[n,'⌃ '+(v.firstKey+i)])
   return [...common,
+    [2,'miniFiles','Mac mini 文件访问','从访达打开 Mac mini 主目录，自动选择时优先使用家庭局域网。',fileStatus()],
     [4,'sources','输入源切换','通过 USB 切换信号源或返回米家桌面，并通知 Mac 看板刷新。',gate||ready,source,['firstKey']],
     [4,'autoSource','插线自动切 USB-C','Air 插线后自动切到 USB-C，手动选源优先。',s.autoSource?ok('已加载'):bad('未加载')],
     [4,'brightness','背光调节','⌃ F1 调暗，⌃ F2 调亮，长按可连续调节。',display||ready,[['调暗','⌃ F1'],['调亮','⌃ F2']],['brightnessStep']],
@@ -296,6 +327,7 @@ function miniShortcuts(){
 const key=text=>`<kbd>${text}</kbd>`
 
 const hints={
+ miniFiles:['Finder SMB 共享 网络盘 挂载 星空组网 局域网 个人收藏 修复入口 重新连接','关闭仅暂停新连接，保留现有会话和收藏。重新连接前请先保存并关闭远程文件。修复入口会重新添加收藏。'],
  ocr:['OCR识别 截图 截屏 识字 复制 文字提取','按 Esc 可取消框选。首次使用需允许 Hammerspoon 录制屏幕。'],
  mouseFix:['鼠标 中键 侧键 自定义 按键 双击 长按 鼠标滚轮 横向 缩放','反转和加速只用于本机离散滚轮。触控板保留连续滑动，mini 按发送端速度还原 UU 滚轮。原版 Mac Mouse Fix 启用时自动让出控制。长按 250 毫秒，仅设置双击时等待 260 毫秒。全局缩放需要应用支持双指缩放。'],
  finderZoom:['Finder 图片大小 鼠标 滚轮 图标大小','在访达按 ⌘ 1 切到图标视图，再选「显示」→「显示状态栏」。'],
@@ -313,6 +345,7 @@ function catalog(){
    const [aliases,help]=hints[id]||['','']
    const trigger=id==='mouseFix'?'按键 / 滚轮':keys.length===0?'自动执行':keys.length===1?keys[0][1]:
      id==='sources'?'⌃ '+v.firstKey+'–'+(v.firstKey+3):id==='brightness'?'⌃ F1 / F2':'媒体键'
+   if(id==='miniFiles')return {g,id,name,desc,status,keys,params,aliases,help,trigger:'访达',badge:status,problem:!!files.error,all:[]}
    const problem=v[id]&&model.values[id]&&status.includes('state warn')
    const badge=!v[id]?state('已关闭'):problem?bad('异常'):ok('已开启')
    if(model.values[id]!==v[id])status=state(v[id]?'待开启':'待关闭')
@@ -339,6 +372,7 @@ function compact(f){
 function detail(f){
  const info=f.help?`<button class="info" aria-label="${f.name}补充说明" aria-expanded="false" data-tip="${f.help}">
    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v5m0-9v.5"/></svg></button>`:''
+ if(f.id==='miniFiles')return fileCard(f,info)
  const reset=nonDefault(f.all)?`<button class="restore" data-restore="${f.id}" aria-label="恢复${f.name}默认设置" title="恢复此功能的默认设置">
    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v6h6M4 11a8 8 0 1 1 2 7"/></svg></button>`:''
  const mapping=f.id==='mouseFix'?((s.mouse==='original'?'<p>原版正在接管。请在原版中关闭启用开关。</p>':'')+mouseTable()):f.id==='sources'?`<div class="sources">${f.keys.map(([name,k])=>`<div class="row">${name}${key(k)}</div>`).join('')}</div>`:''
@@ -419,10 +453,11 @@ function runCommand(key){
 }
 $('#confirmQuit').onclose=e=>{if(e.target.returnValue==='quit')runCommand('quit')}
 window.addEventListener('focus',()=>{if(page===9)runCommand('read')})
+const enabled=f=>f.id==='miniFiles'?!!files.enabled:v[f.id]
 function render(keep=true){
  hideTip()
  const offset=keep?list.scrollTop:0
- const all=catalog(), q=normalize(search.value.trim()), count=all.filter(f=>v[f.id]).length
+ const all=catalog(), q=normalize(search.value.trim()), count=all.filter(enabled).length
  const overview=!q&&page===0
  let title=names[page], summary='', html=''
  $('.tabs').hidden=!overview
@@ -439,7 +474,7 @@ function render(keep=true){
    summary=`共 ${all.length} 项功能 · 已开启 ${count} 项`
    const problems=all.filter(f=>f.problem).length
    if(problems)summary+=` · ${problems} 项异常`
-   const rows=all.filter(f=>!filter||v[f.id]===(filter===1)).map(compact).join('')
+   const rows=all.filter(f=>!filter||enabled(f)===(filter===1)).map(compact).join('')
    html=rows?panel(rows):empty(filter===2?'所有功能均已开启':'当前没有已开启的功能')
    if(!filter)html+='<div id="resetGroup">'+panel(`<article><div class="row"><b>自定义功能</b>
     <div class="right">${beforeReset?'<button id="undoReset">撤销恢复</button>':''}
@@ -502,7 +537,15 @@ function warn(t){
  $('#message').textContent=t
 }
 $('#dismiss').onclick=()=>$('footer').hidden=true
-function updateStatus(status){s=status;render();notify('状态已刷新')}
+function updateStatus(status){
+ if(status.miniFiles){
+   const result=status.miniFiles
+   files=result.error?{...files,busy:false,error:result.error}:result
+   render()
+   if(closing)save()
+   return
+ }
+s=status;render();notify('状态已刷新')}
 // One request at a time. A reply acknowledges only its own snapshot.
 function saved(status){
  if(!pending)return
@@ -576,6 +619,8 @@ document.addEventListener('focusin',e=>{
 })
 document.addEventListener('click',e=>{
  if(tip.contains(e.target))return
+ const fileAction=e.target.closest('[data-file-action]')?.dataset.fileAction
+ if(fileAction)return fileRequest(fileAction)
  const info=e.target.closest('.info')
  if(info){
    if(anchor===info&&pinned)hideTip()
@@ -605,6 +650,9 @@ document.addEventListener('click',e=>{
 })
 list.onchange=e=>{
  const el=e.target,k=el.dataset.key
+ if(el.dataset.files==='enabled')return fileRequest(el.checked?'enable':'disable')
+ if(el.dataset.files==='favorite')return fileRequest(el.checked?'show':'hide')
+ if(el.dataset.files==='route')return fileRequest(el.value)
  if(el.dataset.native){
    el.disabled=true
    return post('native',{key:el.dataset.native,value:el.checked})

@@ -25,9 +25,31 @@ local function reply(action,value)
     center.task:setInput(hs.json.encode({action=action,value=value}).."\n")
 end
 
+-- The system map and Finder own these settings even when Hammerspoon exits.
+local filesTask
+local function miniFiles(operation)
+    if mini or not prefs.fileOperations[operation] then return end
+    local owner = center.task
+    local function finish(result)
+        if owner and center.task == owner then reply("updateStatus",{miniFiles=result}) end
+    end
+    if filesTask then return finish({error="上一项操作尚未完成，请稍后刷新"}) end
+    local function done(code,out)
+        filesTask=nil
+        local ok,result=pcall(hs.json.decode,out)
+        if code==0 and ok and type(result)=="table" then return finish(result) end
+        finish({error="无法读取 Mac mini 设置，请检查中控脚本"})
+    end
+    filesTask=hs.task.new("/opt/homebrew/bin/python3",done,
+        {root.."/../mac-control/hosts/macbook/finder-mini/manage.py",operation})
+    if not filesTask or not filesTask:start() then done(-1,"") end
+end
+
 local function receive(data)
     if type(data)~="table" then return end
+    if data.action=="miniFiles" then return miniFiles(data.operation) end
     if data.action=="ready" then
+        miniFiles("status")
         center.openMS=(hs.timer.absoluteTime()-center.started)/1e6
         return
     end
@@ -35,7 +57,7 @@ local function receive(data)
         local message=native.handle(data)
         return reply("nativeResult",{prefs=native.snapshot(),message=message})
     end
-    if data.action=="refresh" then return reply("updateStatus",snapshot()) end
+    if data.action=="refresh" then miniFiles("status"); return reply("updateStatus",snapshot()) end
     if data.action~="save" then return end
     local v = data.values
     if type(v)~="table" then return reply("warn","设置格式错误") end
