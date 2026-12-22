@@ -40,8 +40,18 @@ local mousePrefs=loadPrefs({})
 local mouse=mousePrefs.values
 mouse.mouseFix=true
 mouse.mouse3Double="ctrl+shift+left"
-mouse.mouseSpeed=2
+mouse.mouseSpeed=0
+mouse.mousePrecise=false
 assert(mousePrefs.save(mouse) and loadPrefs({}).values.mouse3Double=="ctrl+shift+left")
+assert(loadPrefs({}).values.mouseSpeed==0 and loadPrefs({}).values.mousePrecise==false)
+mouse.mouseSpeed=3
+assert(mousePrefs.save(mouse) and loadPrefs({}).values.mouseSpeed==3)
+mouse.mouseSpeed=4
+assert(not mousePrefs.save(mouse))
+mouse.mouseSpeed=3
+stored.mouseSpeed=4
+assert(loadPrefs({}).values.mouseSpeed==3)
+stored.mouseSpeed=nil
 for _,bad in ipairs({"cmd+cmd+a","cmd+","cmd+ctrl","native","cmd+<html>",42}) do
     mouse.mouse3Double=bad
     assert(not mousePrefs.save(mouse))

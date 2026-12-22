@@ -159,7 +159,7 @@ const $=s=>document.querySelector(s)
 const list=$('#list'), search=$('#search'), tip=$('#tip')
 $('#host').textContent=model.mini?'Mac mini':'MacBook Air'
 const post=(action,extra={})=>window.webkit.messageHandlers.settingsCenter.postMessage({action,...extra})
-const names=['功能总览','快捷键速查','效率工具','Mac Mouse Fix','显示器','音频','窗口与 Dock','电源与唤醒','运行状态','Hammerspoon']
+const names=['功能总览','快捷键速查','效率工具','鼠标与滚轮','显示器','音频','窗口与 Dock','电源与唤醒','运行状态','Hammerspoon']
 const icons=['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
 'M2 5h20v14H2z M6 9h.5m3 0h.5m3 0h.5m3 0h.5M6 12h.5m3 0h.5m3 0h.5m3 0h.5M8 15h8',
 'M14 2L4 14h7l-1 8 10-12h-7z','M5 9a7 7 0 0 1 14 0v6a7 7 0 0 1-14 0z M12 2v7',
@@ -211,7 +211,7 @@ function mouseMappings(){
  return keys
 }
 const fields={
-  mouseSpeed:['滚轮速度',x=>['','慢','中','快'][x]],mouseReverse:['反转滚轮方向'],
+  mouseSpeed:['滚轮速度',x=>['原生 Mac','慢','中','快'][x]],mousePrecise:['精细模式（慢滑 1 行）'],mouseReverse:['反转滚轮方向'],
   mouseHorizontal:['Shift 横向滚动'],mouseZoom:['Control 缩放网页、图片和 PDF'],
   ocrKey:['快捷键',x=>'⇧ ⌘ '+x],duration:['提示时长',x=>x+' 秒'],sound:['提示音'],
   finderModifier:['修饰键',x=>x==='ctrl'?'⌃ Control':'⌥ Option'],finderStep:['缩放幅度',x=>x+' px'],reverse:['反向缩放'],
@@ -264,7 +264,7 @@ function features(){
   const ready=ok('就绪')
   const common=[
     [2,'ocr','OCR识别','框选截图后用 OCR 识别文字并复制到剪贴板。',s.ocr?ok('已注册'):bad('未注册'),[['OCR识别','⇧ ⌘ '+v.ocrKey]],['ocrKey','duration','sound']],
-    [3,'mouseFix','按键与滚轮','仅调整鼠标，保留触控板手势。',s.mouse==='active'?ready:s.mouse==='original'?state('原版接管'):bad('未加载'),mouseMappings(),['mouseSpeed','mouseReverse','mouseHorizontal','mouseZoom']],
+    [3,'mouseFix','按键与滚轮','仅调整鼠标，保留触控板手势。',s.mouse==='active'?ready:s.mouse==='original'?state('原版接管'):bad('未加载'),mouseMappings(),['mouseSpeed','mousePrecise','mouseReverse','mouseHorizontal','mouseZoom']],
     [3,'finderZoom','访达缩略图缩放','在访达图标区按住 '+(v.finderModifier==='ctrl'?'Control':'Option')+' 滚动滚轮。',s.finder==='active'?ok('监听中'):s.finder==='idle'?state('等待访达前台'):bad('未加载'),[['调整访达图标大小',v.finderModifier==='ctrl'?'⌃ 滚轮':'⌥ 滚轮']],['finderModifier','finderStep','reverse']],
   ]
   if(model.mini)return common
@@ -329,7 +329,7 @@ const key=text=>`<kbd>${text}</kbd>`
 const hints={
  miniFiles:['Finder SMB 共享 网络盘 挂载 星空组网 局域网 个人收藏 修复入口 重新连接','关闭仅暂停新连接，保留现有会话和收藏。重新连接前请先保存并关闭远程文件。修复入口会重新添加收藏。'],
  ocr:['OCR识别 截图 截屏 识字 复制 文字提取','按 Esc 可取消框选。首次使用需允许 Hammerspoon 录制屏幕。'],
- mouseFix:['鼠标 中键 侧键 自定义 按键 双击 长按 鼠标滚轮 横向 缩放','反转和加速只用于本机离散滚轮。触控板保留连续滑动，mini 按发送端速度还原 UU 滚轮。原版 Mac Mouse Fix 启用时自动让出控制。长按 250 毫秒，仅设置双击时等待 260 毫秒。全局缩放需要应用支持双指缩放。'],
+ mouseFix:['鼠标 中键 侧键 自定义 按键 双击 长按 鼠标滚轮 滚轮速度 精细 原生 Mac 慢 中 快 横向 缩放','参考 Mac Mouse Fix 3.0.8：原生 Mac 保留系统加速（仍支持反转与 Shift 横向）；慢 / 中 / 快使用贝塞尔加速曲线（最高 4 / 6 / 8 行）与 3 格滚动平均，开启精细模式后慢滑起点固定 1 行，以上均实时生效。触控板保留连续滑动，mini 按发送端速度还原 UU 滚轮。长按 250 毫秒，仅设置双击时等待 260 毫秒。全局缩放需要应用支持双指缩放。'],
  finderZoom:['Finder 图片大小 鼠标 滚轮 图标大小','在访达按 ⌘ 1 切到图标视图，再选「显示」→「显示状态栏」。'],
  sources:['信号源 Mac看板 切屏 切源 显示器输入源 HDMI Type-C USB-C','需连接显示器 USB。返回电视桌面还需 Mac 识别到外屏。'],
  autoSource:['自动切源 插线 接入 USB-C 显示器信号','启用「自动熄屏与唤醒」时会等屏幕亮起再切换。仅开盖或解锁不会切源。'],
@@ -382,7 +382,7 @@ function detail(f){
   <div class="right">${reset}${toggle(f.id,f.name)}</div></div>
   <p>${f.desc}</p>
   ${f.problem?`<p class="warn">${issue}</p>`:''}
-  ${v[f.id]?mapping+f.params.map(control).join(''):''}</article>`
+  ${v[f.id]?mapping+f.params.filter(k=>k!=='mousePrecise'||v.mouseSpeed!==0).map(control).join(''):''}</article>`
 }
 function panel(content){return `<section>${content}</section>`}
 function empty(t){return `<div id="empty">${t}</div>`}

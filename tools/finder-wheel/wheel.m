@@ -2,6 +2,7 @@
 #import <AppKit/AppKit.h>
 #import <dlfcn.h>
 #import <libproc.h>
+#import <mach/mach_time.h>
 #import <LuaSkin/LuaSkin.h>
 
 #define TYPE "finder.wheel"
@@ -9,9 +10,10 @@ typedef struct {
     CFMachPortRef port;
     int callback;
     CGEventFlags modifier;
-    int speed, lastDirection;
-    bool reverse, horizontal, zoom, finder, mini;
+    int speed, lastDirection, recentCount, recentIndex;
+    bool reverse, precise, horizontal, zoom, finder, mini;
     uint64_t lastTick;
+    double recentMs[3];
     CGEventRef gesture;
     CFRunLoopTimerRef end;
     pid_t target;
@@ -115,6 +117,67 @@ static CGEventRef uuScroll(CGEventRef e, int64_t dy, int64_t dx) {
     return e;
 }
 
+static double ticksToMs(uint64_t ticks) {
+    static mach_timebase_info_data_t tb;
+    if (tb.denom == 0) mach_timebase_info(&tb);
+    return ((double)ticks * tb.numer) / ((double)tb.denom * 1e6);
+}
+
+static double mmfBezierCurve(double xMin, double yMin, double xMax, double yMax, double curvature, double x) {
+    if (x <= xMin) return yMin;
+    if (x >= xMax) return yMax;
+    // Match Mac Mouse Fix 3.0.8 BezierCappedAccelerationCurve (De Casteljau).
+    double degree = curvature + 1.0;
+    double bx[8], by[8];
+    int n = 0;
+    for (int i = 0; i < 8; i++) {
+        bool isLast = (double)i >= degree;
+        double px = xMin + (xMax - xMin) * ((double)i / degree);
+        if (px > xMax) px = xMax;
+        bx[n] = px;
+        by[n] = i == 0 ? yMin : yMax;
+        n++;
+        if (isLast) break;
+    }
+    double lo = 0.0, hi = 1.0;
+    double tx[8], ty[8];
+    for (int iter = 0; iter < 20; iter++) {
+        double t = 0.5 * (lo + hi);
+        for (int i = 0; i < n; i++) tx[i] = bx[i];
+        for (int k = n - 1; k > 0; k--)
+            for (int i = 0; i < k; i++) tx[i] = tx[i] * (1.0 - t) + tx[i + 1] * t;
+        if (tx[0] < x) lo = t;
+        else hi = t;
+    }
+    double t = 0.5 * (lo + hi);
+    for (int i = 0; i < n; i++) ty[i] = by[i];
+    for (int k = n - 1; k > 0; k--)
+        for (int i = 0; i < k; i++) ty[i] = ty[i] * (1.0 - t) + ty[i + 1] * t;
+    return ty[0];
+}
+
+static int mmfLinesForMs(int speed, bool precise, double avgMs, bool consecutive) {
+    // Mac Mouse Fix 3.0.8 ScrollConfig.swift (smooth = off):
+    //   low:    min=20 (or 10 if precise), max=40, curvature=4.25
+    //   medium: min=30 (or 10 if precise), max=60, curvature=3.00
+    //   high:   min=40 (or 10 if precise), max=80, curvature=2.25
+    static const double minTable[3] = {20.0, 30.0, 40.0};
+    static const double maxTable[3] = {40.0, 60.0, 80.0};
+    static const double curvTable[3] = {4.25, 3.00, 2.25};
+    int idx = speed >= 1 && speed <= 3 ? speed - 1 : 2;
+    double yMin = precise ? 10.0 : minTable[idx];
+    double yMax = maxTable[idx];
+    double px = yMin;
+    if (consecutive) {
+        double clampedMs = fmax(15.0, avgMs);
+        double xMin = 1000.0 / 160.0;
+        double xMax = 1000.0 / 15.0;
+        px = mmfBezierCurve(xMin, yMin, xMax, yMax, curvTable[idx], 1000.0 / clampedMs);
+    }
+    int lines = (int)llround(px / 10.0);
+    return lines < 1 ? 1 : lines;
+}
+
 static CGEventRef wheelEvent(CGEventTapProxy proxy, CGEventType type, CGEventRef e, void *ctx) {
     Wheel *w = ctx;
     if (type == kCGEventTapDisabledByTimeout) {
@@ -148,16 +211,60 @@ static CGEventRef wheelEvent(CGEventTapProxy proxy, CGEventType type, CGEventRef
         return e;
     }
     bool horizontal = w->horizontal && flags==kCGEventFlagMaskShift;
-    if (!w->speed || (flags && !horizontal) || (x && (!horizontal || y)) || (!x && !y)) return e;
+    if ((flags && !horizontal) || (x && (!horizontal || y)) || (!x && !y)) return e;
+    if (w->speed == 0) {
+        // System native (Apple acceleration): keep original magnitude, only apply
+        // direction reversal and Shift horizontal remapping when enabled.
+        // Snapshot all three delta representations before writing, because macOS
+        // cross-updates FixedPt/Point fields when DeltaAxis is written.
+        double fy = CGEventGetDoubleValueField(e,kCGScrollWheelEventFixedPtDeltaAxis1);
+        double fx = CGEventGetDoubleValueField(e,kCGScrollWheelEventFixedPtDeltaAxis2);
+        int64_t py = CGEventGetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis1);
+        int64_t px = CGEventGetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis2);
+        if (w->reverse) {
+            const CGEventField inverted = (CGEventField)137;
+            CGEventSetIntegerValueField(e,inverted,!CGEventGetIntegerValueField(e,inverted));
+            y = -y; x = -x; fy = -fy; fx = -fx; py = -py; px = -px;
+        }
+        if (horizontal) {
+            CGEventSetFlags(e,CGEventGetFlags(e)&~kCGEventFlagMaskShift);
+            x = y; y = 0; fx = fy; fy = 0; px = py; py = 0;
+        }
+        if (w->reverse || horizontal) {
+            CGEventSetIntegerValueField(e,kCGScrollWheelEventDeltaAxis1,y);
+            CGEventSetIntegerValueField(e,kCGScrollWheelEventDeltaAxis2,x);
+            CGEventSetDoubleValueField(e,kCGScrollWheelEventFixedPtDeltaAxis1,fy);
+            CGEventSetDoubleValueField(e,kCGScrollWheelEventFixedPtDeltaAxis2,fx);
+            CGEventSetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis1,py);
+            CGEventSetIntegerValueField(e,kCGScrollWheelEventPointDeltaAxis2,px);
+        }
+        return e;
+    }
     int sign = ((y ? y : x)>0 ? 1 : -1) * (w->reverse ? -1 : 1);
     int direction = horizontal ? sign*2 : sign;
     uint64_t now = CGEventGetTimestamp(e);
-    // A slow notch is one line. Accelerate only within a same-axis burst.
-    double ms = direction==w->lastDirection && now>w->lastTick ? (now-w->lastTick)/1e6 : 200;
+    // On kCGHIDEventTap, CGEventGetTimestamp returns Mach absolute ticks (41.67 ns
+    // on Apple Silicon, not nanoseconds). Convert via mach_timebase_info before
+    // comparing against millisecond thresholds.
+    bool sameDir = direction==w->lastDirection && now>w->lastTick;
+    double rawMs = sameDir ? ticksToMs(now-w->lastTick) : 200.0;
     w->lastTick=now;
     w->lastDirection=direction;
-    double ramp = fmin(1,fmax(0,(160/fmax(15,ms)-1)/(160.0/15-1)));
-    int lines = sign * (1 + (int)round((1+2*w->speed)*ramp));
+    bool consecutive = rawMs <= 160.0;
+    double avgMs = 160.0;
+    if (!consecutive) {
+        w->recentCount = 0;
+        w->recentIndex = 0;
+    } else {
+        // Mac Mouse Fix 3.0.8 ScrollAnalyzer.m uses RollingAverage(3).
+        w->recentMs[w->recentIndex] = rawMs;
+        w->recentIndex = (w->recentIndex + 1) % 3;
+        if (w->recentCount < 3) w->recentCount++;
+        double sum = 0.0;
+        for (int i = 0; i < w->recentCount; i++) sum += w->recentMs[i];
+        avgMs = sum / w->recentCount;
+    }
+    int lines = sign * mmfLinesForMs(w->speed, w->precise, avgMs, consecutive);
     // Keep AppKit's physical direction consistent with the transformed delta.
     // Field 137 carries NSEvent.directionInvertedFromDevice on macOS.
     if (w->reverse) {
@@ -198,11 +305,31 @@ static int start(lua_State *L) {
     CGEventTapEnable(w->port, true);
     return 0;
 }
+static void resetBurst(Wheel *w) {
+    w->lastTick = 0;
+    w->recentCount = 0;
+    w->recentIndex = 0;
+}
 static int setReverse(lua_State *L) {
     Wheel *w = get(L);
     luaL_checktype(L, 2, LUA_TBOOLEAN);
     w->reverse = lua_toboolean(L, 2);
-    w->lastTick = 0;
+    resetBurst(w);
+    return 0;
+}
+static int setSpeed(lua_State *L) {
+    Wheel *w = get(L);
+    lua_Integer v = luaL_checkinteger(L, 2);
+    luaL_argcheck(L, v >= 0 && v <= 3, 2, "speed must be 0..3");
+    w->speed = (int)v;
+    resetBurst(w);
+    return 0;
+}
+static int setPrecise(lua_State *L) {
+    Wheel *w = get(L);
+    luaL_checktype(L, 2, LUA_TBOOLEAN);
+    w->precise = lua_toboolean(L, 2);
+    resetBurst(w);
     return 0;
 }
 static int enabled(lua_State *L) {
@@ -220,7 +347,7 @@ int luaopen_finder_wheel(lua_State *L) {
     w->callback = luaL_ref(L, LUA_REGISTRYINDEX);
     if (luaL_newmetatable(L, TYPE)) {
         const luaL_Reg methods[] = {{"start",start},{"stop",stop},{"isEnabled",enabled},
-                                    {"setReverse",setReverse},{"__gc",releaseWheel},{NULL,NULL}};
+                                    {"setReverse",setReverse},{"setSpeed",setSpeed},{"setPrecise",setPrecise},{"__gc",releaseWheel},{NULL,NULL}};
         luaL_setfuncs(L, methods, 0);
         lua_pushvalue(L,-1);
         lua_setfield(L,-2,"__index");
@@ -231,11 +358,13 @@ int luaopen_finder_wheel(lua_State *L) {
 
 int luaopen_mouse_wheel(lua_State *L) {
     int speed = (int)luaL_checkinteger(L,3);
-    luaL_argcheck(L,speed>=1 && speed<=3,3,"invalid speed");
+    luaL_argcheck(L,speed>=0 && speed<=3,3,"invalid speed");
     bool mini = lua_toboolean(L,8);
+    bool precise = lua_gettop(L) >= 9 ? lua_toboolean(L,9) : true;
     luaopen_finder_wheel(L);
     Wheel *w = lua_touserdata(L,-1);
     w->speed = speed;
+    w->precise = precise;
     w->mini = mini;
     w->reverse = lua_toboolean(L,4);
     w->horizontal = lua_toboolean(L,5);

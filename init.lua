@@ -67,10 +67,14 @@ if prefs then
         end
         local rebuild=changed.finderZoom or changed.finderModifier or (rebind and config.mouseFix)
         for k in pairs(changed) do
-            if k:match("^mouse") and k~="mouseReverse" then rebuild=true end
+            if k:match("^mouse") and k~="mouseReverse" and k~="mouseSpeed" and k~="mousePrecise" then rebuild=true end
         end
         if rebuild then startPointer()
-        elseif changed.mouseReverse and config.mouseFix then airMouse.setReverse(config.mouseReverse) end
+        elseif config.mouseFix then
+            if changed.mouseReverse then airMouse.setReverse(config.mouseReverse) end
+            if changed.mouseSpeed then airMouse.setSpeed(config.mouseSpeed) end
+            if changed.mousePrecise then airMouse.setPrecise(config.mousePrecise) end
+        end
         if updateProfile then updateProfile(changed) end
     end
     function showAirCenter(resume)

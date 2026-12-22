@@ -90,7 +90,7 @@ local function start(hs, config, zoom, capture, mouseWake)
     local wheel=install(function(step,x,y)
         return zoom.wheelStep(hs,config,step,x,y)
     end, config.finderModifier=="alt",config.mouseSpeed,config.mouseReverse,
-        config.mouseHorizontal,config.mouseZoom,config.finderZoom,config.profile=="mac-mini")
+        config.mouseHorizontal,config.mouseZoom,config.finderZoom,config.profile=="mac-mini",config.mousePrecise~=false)
     local paused, fallback
     local function stop()
         wheel:stop()
@@ -114,6 +114,8 @@ local function start(hs, config, zoom, capture, mouseWake)
     switch(original)
     return {
         setReverse=function(value) wheel:setReverse(value) end,
+        setSpeed=function(value) wheel:setSpeed(value) end,
+        setPrecise=function(value) wheel:setPrecise(value) end,
         status=function()
             if paused then return "original" end
             return wheel:isEnabled() and (not tap or tap:isEnabled()) and "active" or "error"

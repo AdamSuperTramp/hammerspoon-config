@@ -3,10 +3,17 @@
 static bool testServer;
 #import <assert.h>
 
+static uint64_t msToTicks(int ms) {
+    static mach_timebase_info_data_t tb;
+    if (tb.denom == 0) mach_timebase_info(&tb);
+    return (uint64_t)((double)ms * 1e6 * tb.denom / tb.numer);
+}
+
 static int packet(Wheel *w, int ms, int points, int phase, int momentum, bool precise) {
     CGEventRef e = CGEventCreateScrollWheelEvent(NULL,precise?kCGScrollEventUnitPixel:kCGScrollEventUnitLine,1,points);
     CGEventSetFlags(e,0);
-    CGEventSetTimestamp(e,(ms+1000)*1000000ULL);
+    // Match kCGHIDEventTap's real Mach tick units (41.67 ns/tick on Apple Silicon).
+    CGEventSetTimestamp(e,msToTicks(ms+1000));
     CGEventSetIntegerValueField(e,kCGScrollWheelEventScrollPhase,phase);
     CGEventSetIntegerValueField(e,kCGScrollWheelEventMomentumPhase,momentum);
     CGEventSetIntegerValueField(e,kCGEventSourceUnixProcessID,testServer?42:0);
@@ -53,24 +60,38 @@ static void remoteWheel(int lines, bool horizontal) {
 
 int main(void) {
     @autoreleasepool {
+        // Native macOS acceleration (speed = 0) preserves original magnitude while applying reversal.
+        Wheel native={.speed=0,.reverse=true};
+        assert(packet(&native,0,5,0,0,false)==-5);
+        assert(packet(&native,15,-3,0,0,false)==3);
+        // Mac Mouse Fix 3.0.8 smooth=off curves across low/medium/high and precise on/off.
+        int maxLines[3] = {4, 6, 8};
+        int minOff[3]   = {2, 3, 4};
         for (int speed=1; speed<=3; speed++) {
-            Wheel local={.speed=speed,.reverse=true};
-            assert(packet(&local,0,1,0,0,false)==-1);
-            assert(packet(&local,200,1,0,0,false)==-1);
-            int medium=packet(&local,240,1,0,0,false);
-            int rapid=packet(&local,255,1,0,0,false);
-            assert(rapid==-(2+speed*2) && rapid<medium && medium<-1);
-            assert(packet(&local,265,-1,0,0,false)==1);
-            assert(packet(&local,500,-1,0,0,false)==1);
-            printf("speed %d: 200/40/15 ms => 1/%d/%d lines\n",speed,-medium,-rapid);
+            Wheel p={.speed=speed,.precise=true,.reverse=true};
+            assert(packet(&p,0,1,0,0,false)==-1);
+            assert(packet(&p,200,1,0,0,false)==-1);
+            int mid=packet(&p,260,1,0,0,false);
+            int fast=packet(&p,275,1,0,0,false);
+            int fast2=packet(&p,290,1,0,0,false);
+            // After three 15 ms gaps, RollingAverage(3) reaches 15 ms (peak speed).
+            assert(packet(&p,305,1,0,0,false)==-maxLines[speed-1]);
+            assert(fast2<=fast && fast<=mid && mid<=-1);
+            assert(packet(&p,320,-1,0,0,false)==1);
+            assert(packet(&p,520,-1,0,0,false)==1);
+            Wheel np={.speed=speed,.precise=false,.reverse=true};
+            assert(packet(&np,0,1,0,0,false)==-minOff[speed-1]);
+            assert(packet(&np,200,1,0,0,false)==-minOff[speed-1]);
+            printf("MMF speed %d: precise=1 (1..%d), precise=0 (%d..%d) [60ms=%d]\n",
+                speed, maxLines[speed-1], minOff[speed-1], maxLines[speed-1], -mid);
         }
-        Wheel w={.speed=3,.reverse=true};
+        Wheel w={.speed=3,.precise=true,.reverse=true};
         assert(packet(&w,0,1,0,0,false)==-1);
-        assert(packet(&w,10,1,0,0,false)<-1);
-        assert(packet(&w,20,-1,0,0,false)==1);
-        assert(packet(&w,30,7,1,0,true)==7);
-        assert(packet(&w,40,6,0,1,true)==6);
-        assert(packet(&w,50,5,0,0,true)==5);
+        assert(packet(&w,15,1,0,0,false)<-1);
+        assert(packet(&w,30,-1,0,0,false)==1);
+        assert(packet(&w,40,7,1,0,true)==7);
+        assert(packet(&w,50,6,0,1,true)==6);
+        assert(packet(&w,60,5,0,0,true)==5);
         for (int i=-100;i<=100;i++) {
             precision(i,0);
             precision(0,i);

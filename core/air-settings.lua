@@ -2,7 +2,7 @@
 local config = ...
 local key = "airCenter.v1"
 local defaults = {
-    mouseFix=false, mouseReverse=true, mouseSpeed=3, mouseHorizontal=true, mouseZoom=true,
+    mouseFix=false, mouseReverse=true, mouseSpeed=3, mousePrecise=true, mouseHorizontal=true, mouseZoom=true,
     mouse3Click="native", mouse4Click="cmd+v", mouse5Click="ocr",
     mouse3Double="none", mouse4Double="none", mouse5Double="none",
     mouse3Hold="none", mouse4Hold="none", mouse5Hold="ctrl+a",
@@ -14,7 +14,7 @@ local defaults = {
     dockGap=not not config.dockGap, dockAnchor=not not config.dockAnchor,
 }
 local options = {
-    mouseSpeed={1,2,3},
+    mouseSpeed={0,1,2,3},
     finderModifier={"ctrl","alt"}, finderStep={4,8,12,16,20,24}, ocrKey={"A","R","T","X","Z"},
     duration={0.8,1.5,2,3}, firstKey={1,5}, brightnessStep={5,10,15,20}, volumeStep={1,2,3,5,10},
 }
