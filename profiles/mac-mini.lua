@@ -136,8 +136,9 @@ local function requestInputWake(event)
     local props = hs.eventtap.event.properties
     local isKey = event:getType() == hs.eventtap.event.types.keyDown
     local kind = isKey and "keyboard" or "mouse"
-    if event:getProperty(props.eventSourceUnixProcessID) ~= 0
-        and event:getProperty(props.eventSourceStateID) ~= 1 then
+    -- Only accept physical HID events (pid 0). Remote tools can post with
+    -- kCGEventSourceStateHIDSystemState (stateID 1) while still carrying their PID.
+    if event:getProperty(props.eventSourceUnixProcessID) ~= 0 then
         redmiInputWakeFilter = kind .. "-software"
         return
     end

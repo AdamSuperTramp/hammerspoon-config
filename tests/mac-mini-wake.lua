@@ -55,9 +55,12 @@ for i,kind in ipairs({"keyDown","leftMouseDown","rightMouseDown","otherMouseDown
     press(kind);tasks[i].done(0,"already-awake","");press(kind)
     assert(#tasks==i)
 end
--- Keyboard arriving less than 2 s after a click must still be handled.
+-- Software-injected events must be rejected even with HID system state (state 1).
 clock=clock+0.25
 assert(not press("keyDown",42,0,1))
+assert(#tasks==4 and env.redmiInputWakeFilter=="keyboard-software")
+-- Physical keyboard arriving less than 2 s after a click must still be handled.
+assert(not press("keyDown",0,0,1))
 assert(#tasks==5 and env.redmiInputWakeFilter=="keyboard-accepted")
 tasks[5].done(0,"woke-hdmi1\n","")
 assert(env.redmiInputWakeResult.status=="woke-hdmi1")
@@ -145,6 +148,7 @@ end
 clock=clock+3
 local count=#tasks
 remappedButton(42,0)
+remappedButton(42,1)
 assert(#tasks==count)
 remappedButton(0,1)
 press("otherMouseDown")
