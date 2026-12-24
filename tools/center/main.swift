@@ -3,7 +3,33 @@ import WebKit
 
 // AppKit routes command equivalents before WebKit receives a keydown.
 final class SettingsWindow: NSWindow {
+    // Capture only inside this window while the user explicitly records a shortcut.
+    var recording = false
+    private func capture(_ event: NSEvent) -> Bool {
+        guard recording, let web = contentView as? WKWebView else { return false }
+        if event.type == .keyUp { return true }
+        guard event.type == .keyDown || event.type == .flagsChanged else { return false }
+        if event.type == .keyDown && event.isARepeat { return true }
+        let code = event.type == .keyDown ? Int(event.keyCode) : -1
+        let flags = event.modifierFlags.rawValue & 0xffff
+        web.evaluateJavaScript("recordKey(\(code),\(flags))")
+        return true
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if !capture(event) { super.sendEvent(event) }
+    }
+
+    override func resignKey() {
+        if recording {
+            recording = false
+            (contentView as? WKWebView)?.evaluateJavaScript("stopRecording()")
+        }
+        super.resignKey()
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if capture(event) { return true }
         if event.modifierFlags.intersection([.command,.control,.option,.shift]) == .command,
            let web = contentView as? WKWebView {
             switch event.charactersIgnoringModifiers {
@@ -80,7 +106,9 @@ final class Center: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let data = message.body as? [String: Any] else { return }
-        if data["action"] as? String == "close" { window.close() }
+        if data["action"] as? String == "recordShortcut" {
+            (window as? SettingsWindow)?.recording = window.isKeyWindow && data["active"] as? Bool == true
+        } else if data["action"] as? String == "close" { window.close() }
         else { send(data) }
     }
 

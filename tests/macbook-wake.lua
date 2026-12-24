@@ -8,7 +8,7 @@ local function watcher()
     return {start=function() end, stop=function(self) self.stopped=true end}
 end
 local events = {systemDidWake=0, systemWillSleep=1, screensDidSleep=3, screensDidWake=4,
-    screensDidUnlock=11, new=function(cb) event=cb; return watcher() end}
+    screensDidLock=10, screensDidUnlock=11, new=function(cb) event=cb; return watcher() end}
 local target = {productName="MiTV-MFFU1", vendorID=6353, productID=20199}
 local signals, ipcUnavailable = {}, false
 local mock = {
@@ -270,4 +270,20 @@ assert(not rawget(env,"redmiUSBWatcher") and not rawget(env,"redmiUSBEvent"))
 local autoStopped=#tasks
 attach(false); attach(true)
 assert(#tasks==autoStopped, "disabled auto source must not react to USB")
+disabled.lockSpeaker=true
+apply({lockSpeaker=true})
+local base=#tasks
+event(3); event(10); event(11); event(3); expect(base)
+event(10); event(3); event(3); expect(base+1,"lock-off")
+tasks[#tasks].done(0,"screen=locked","")
+event(4); expect(base+1)
+event(11); event(11); expect(base+2,"screen-on")
+tasks[#tasks].done(0,"screen=requested","")
+event(10); event(3); event(11); expect(base+3,"lock-off")
+tasks[#tasks].done(0,"screen=locked",""); expect(base+4,"screen-on")
+tasks[#tasks].done(0,"screen=requested","")
+event(10); event(3); tasks[#tasks].done(1,"",""); event(11); expect(base+5)
+event(10); event(3); attach(false); attach(true)
+tasks[#tasks].done(0,"screen=locked",""); event(11); expect(base+6)
+lid="Yes"; event(10); event(3); event(11); expect(base+6)
 return "PASS confirmed volume notifications, audio routing, USB volume guards, lid, missed close, delayed assertion, closed USB, coalescing, fast replug, dark in flight, bounded retries, auto source"

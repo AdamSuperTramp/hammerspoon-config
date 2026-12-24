@@ -1,4 +1,4 @@
-local root, prefs, update, mini = ...
+local root, prefs, update, mini, controller = ...
 local center = {}
 local native = assert(loadfile(root.."/modules/air-native.lua"))(hs)
 local function snapshot()
@@ -23,6 +23,31 @@ end
 
 local function reply(action,value)
     center.task:setInput(hs.json.encode({action=action,value=value}).."\n")
+end
+
+-- This preference belongs to the USB display. Never put it in Mac defaults.
+local signalTask
+local function signal(data)
+    if mini then return end
+    local owner = center.task
+    local function finish(result)
+        if center.task == owner then reply("updateStatus",{signal=result}) end
+    end
+    local action, seconds = data.operation, data.seconds
+    if signalTask or not ({status=true,start=true,stop=true,delay=true})[action]
+        or type(seconds)~="number" or seconds%1~=0 or seconds<1 or seconds>55 then
+        return finish({error="请刷新后重试"})
+    end
+    if not airMonitorStatus().usb then return finish({error="请接入显示器 USB 后刷新"}) end
+    local function done(code,out)
+        signalTask=nil
+        local ok, result=pcall(hs.json.decode,out)
+        if code==0 and ok and type(result)=="table" then return finish(result) end
+        finish({error="未能确认显示器设置，请检查 USB 后刷新"})
+    end
+    signalTask=hs.task.new("/opt/homebrew/bin/python3",done,
+        {controller.."/no_signal.py",action,string.format("%d",seconds)})
+    if not signalTask or not signalTask:start() then done(-1,"") end
 end
 
 -- The system map and Finder own these settings even when Hammerspoon exits.
@@ -50,9 +75,11 @@ local function receive(data)
     if data.action=="miniFiles" then return miniFiles(data.operation) end
     if data.action=="ready" then
         miniFiles("status")
+        if not mini then signal({operation="status",seconds=10}) end
         center.openMS=(hs.timer.absoluteTime()-center.started)/1e6
         return
     end
+    if data.action=="signal" then return signal(data) end
     if data.action=="native" then
         local message=native.handle(data)
         return reply("nativeResult",{prefs=native.snapshot(),message=message})
@@ -65,7 +92,7 @@ local function receive(data)
     if (v.ocr~=old.ocr or v.ocrKey~=old.ocrKey) and screenOCRBusy and screenOCRBusy() then
         return reply("warn","OCR识别进行中，请稍后再改快捷键")
     end
-    if not mini and (v.speakerMode~=old.speakerMode or v.autoAudio~=old.autoAudio or v.dockGap~=old.dockGap or v.autoSource~=old.autoSource)
+    if not mini and (v.speakerMode~=old.speakerMode or v.autoAudio~=old.autoAudio or v.dockGap~=old.dockGap or v.lockSpeaker~=old.lockSpeaker or v.autoSource~=old.autoSource)
         and (redmiDiagnostics().busy or airMonitorStatus().pending) then
         return reply("warn","显示器任务正在执行，请稍后再试")
     end
@@ -89,7 +116,7 @@ function center.open(resume)
     if not hs.fs.attributes(path) then
         return hs.alert.show("请先构建功能中心：tools/center/build.sh")
     end
-    local payload = {values=prefs.values,defaults=prefs.defaults,options=prefs.options,native=native.snapshot(),status=snapshot(),resume=resume,mini=mini~=nil}
+    local payload = {keyboard=dofile(root.."/core/mouse-keys.lua").choices(),values=prefs.values,defaults=prefs.defaults,options=prefs.options,native=native.snapshot(),status=snapshot(),resume=resume,mini=mini~=nil}
     local buffer=""
     local task
     local function output(sender,chunk)

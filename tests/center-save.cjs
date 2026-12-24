@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict')
 const html = require('node:fs').readFileSync(__dirname+'/../ui/center.html','utf8')
 const code = html.slice(html.indexOf('function warn(t)'),html.indexOf("$('#refresh').onclick"))
+const signal={},document={activeElement:null}
 const sent=[], footer={}, model={values:{a:false,b:false}}
 let pending=null, closing=false, saveTimer, v={...model.values}, s
 const changes=()=>Object.keys(v).filter(k=>v[k]!==model.values[k])

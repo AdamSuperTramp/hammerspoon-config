@@ -1,8 +1,10 @@
 -- Only allow typed user preferences. Never serialize the host config.
 local config = ...
+local root=debug.getinfo(1,"S").source:match("^@(.+)/core/")
+local mouseKeys=dofile(root.."/core/mouse-keys.lua")
 local key = "airCenter.v1"
 local defaults = {
-    mouseFix=false, mouseReverse=true, mouseSpeed=3, mouseHorizontal=true, mouseZoom=true,
+    mouseFix=false, mouseReverse=true, mouseSpeed=3, mousePrecise=true, mouseHorizontal=true, mouseZoom=true,
     mouse3Click="native", mouse4Click="cmd+v", mouse5Click="ocr",
     mouse3Double="none", mouse4Double="none", mouse5Double="none",
     mouse3Hold="none", mouse4Hold="none", mouse5Hold="ctrl+a",
@@ -10,18 +12,19 @@ local defaults = {
     ocr=true, ocrKey="A", sound=true, duration=1.5,
     sources=true, firstKey=1, brightness=true, brightnessStep=5, volume=true, volumeStep=2,
     autoAudio=not not config.autoAudio, speakerMode=not not config.speakerMode,
+    lockSpeaker=config.lockSpeaker ~= false,
     autoSource=config.autoSource ~= false,
     dockGap=not not config.dockGap, dockAnchor=not not config.dockAnchor,
 }
 local options = {
-    mouseSpeed={1,2,3},
+    mouseSpeed={0,1,2,3},
     finderModifier={"ctrl","alt"}, finderStep={4,8,12,16,20,24}, ocrKey={"A","R","T","X","Z"},
     duration={0.8,1.5,2,3}, firstKey={1,5}, brightnessStep={5,10,15,20}, volumeStep={1,2,3,5,10},
 }
 if config.profile == "mac-mini" then
     -- The mini profile owns its existing LAN controls and wake behaviour.
     for _, key in ipairs({"sources", "firstKey", "brightness", "brightnessStep", "volume", "volumeStep",
-                          "autoAudio", "speakerMode", "autoSource", "dockGap", "dockAnchor"}) do
+                          "autoAudio", "speakerMode", "autoSource", "lockSpeaker", "dockGap", "dockAnchor"}) do
         defaults[key], options[key] = nil, nil
     end
 end
@@ -30,14 +33,7 @@ local function valid(k,v)
     if defaults[k] and k:match("^mouse[345]%u") then
         if type(v)~="string" or #v>40 then return false end
         if v=="none" or v=="ocr" or (v=="native" and k:match("Click$")) then return true end
-        local rest, seen = v, {}
-        while rest:find("+",1,true) do
-            local mod,tail=rest:match("^([a-z]+)%+(.+)$")
-            if not mod or seen[mod] or not ({cmd=true,ctrl=true,alt=true,shift=true})[mod] then return false end
-            seen[mod],rest=true,tail
-        end
-        return rest:match("^[a-z0-9]$")~=nil or
-            ({left=true,right=true,up=true,down=true,space=true,returnKey=true,tab=true,escape=true,delete=true})[rest]==true
+        return mouseKeys.parse(v)~=nil
     end
     if options[k] then
         for _, choice in ipairs(options[k]) do if v == choice then return true end end

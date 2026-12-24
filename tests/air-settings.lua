@@ -1,6 +1,6 @@
 local root = debug.getinfo(1,"S").source:match("^@(.+)/tests/")
 local stored
-local env={hs={settings={
+local env={print=function(message) assert(message=="Settings apply failed") end,hs={settings={
     get=function() return stored end,
     set=function(_,v) stored=v end,
     clear=function() stored=nil end,
@@ -9,7 +9,7 @@ setmetatable(env,{__index=_G})
 local loadPrefs=assert(loadfile(root.."/core/air-settings.lua","t",env))
 local config={autoAudio=true, finderZoom=false, controller="private"}
 local p=loadPrefs(config)
-assert(not p.values.finderZoom and p.values.autoAudio and p.values.autoSource and not p.values.controller)
+assert(not p.values.finderZoom and p.values.autoAudio and p.values.lockSpeaker and p.values.autoSource and not p.values.controller)
 assert(not loadPrefs({autoSource=false}).values.autoSource)
 local v=p.values
 v.volume=false
@@ -40,9 +40,21 @@ local mousePrefs=loadPrefs({})
 local mouse=mousePrefs.values
 mouse.mouseFix=true
 mouse.mouse3Double="ctrl+shift+left"
-mouse.mouseSpeed=2
+mouse.mouseSpeed=0
+mouse.mousePrecise=false
+mouse.mouse5Click="rightcmd"
+assert(mousePrefs.save(mouse) and loadPrefs({}).values.mouse5Click=="rightcmd")
 assert(mousePrefs.save(mouse) and loadPrefs({}).values.mouse3Double=="ctrl+shift+left")
-for _,bad in ipairs({"cmd+cmd+a","cmd+","cmd+ctrl","native","cmd+<html>",42}) do
+assert(loadPrefs({}).values.mouseSpeed==0 and loadPrefs({}).values.mousePrecise==false)
+mouse.mouseSpeed=3
+assert(mousePrefs.save(mouse) and loadPrefs({}).values.mouseSpeed==3)
+mouse.mouseSpeed=4
+assert(not mousePrefs.save(mouse))
+mouse.mouseSpeed=3
+stored.mouseSpeed=4
+assert(loadPrefs({}).values.mouseSpeed==3)
+stored.mouseSpeed=nil
+for _,bad in ipairs({"cmd+rightcmd","cmd+cmd+a","cmd+","cmd++ctrl","native","cmd+<html>",42}) do
     mouse.mouse3Double=bad
     assert(not mousePrefs.save(mouse))
 end
@@ -90,7 +102,7 @@ local miniConfig={profile="mac-mini",inputWake=true}
 local mini=loadPrefs(miniConfig)
 assert(mini.values.mouseFix and mini.values.finderStep==4 and miniConfig.inputWake)
 assert(mini.values.volume==nil and mini.values.volumeStep==nil and mini.values.dockGap==nil
-    and mini.values.inputWake==nil and mini.values.autoSource==nil)
+    and mini.values.inputWake==nil and mini.values.lockSpeaker==nil and mini.values.autoSource==nil)
 mini.values.volume=false
 assert(not mini.save(mini.values))
 return "PASS host-scoped preferences, grouped live updates, rollback and validation"

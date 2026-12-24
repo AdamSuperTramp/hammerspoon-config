@@ -373,6 +373,44 @@ windowEvent = function(event)
     end
 end
 
+-- One session per lock. A screen wake alone can just be the login window.
+local lockSession
+local function restoreLockedScreen(session)
+    if lockSession ~= session or not session.unlocked or not session.dark then return end
+    lockSession = nil
+    if not monitorUSBConnected() or lidState() ~= "No" then return end
+    runTask("screen-on", "/opt/homebrew/bin/python3", {config.controller .. "/usb_source.py", "screen-on"},
+        10, function(code) if code == 0 then windowEvent("ready") end end)
+end
+
+local function lockEvent(event, events)
+    if not config.lockSpeaker then return end
+    if event == events.screensDidLock then
+        if not lockSession and monitorUSBConnected() then lockSession = {} end
+        if lockSession then lockSession.unlocked = false end
+        return
+    end
+    local session = lockSession
+    if not session then return end
+    if event == events.screensDidUnlock then
+        session.unlocked = true
+        if session.started then restoreLockedScreen(session) else lockSession = nil end
+    elseif event == events.screensDidSleep and not session.started and not session.unlocked then
+        if not monitorUSBConnected() or lidState() ~= "No" or activeDark or wakeTask then
+            lockSession = nil
+            return
+        end
+        session.started = true
+        runTask("lock-off", "/opt/homebrew/bin/python3", {config.controller .. "/usb_source.py", "lock-off"},
+            6, function(code, out)
+                if lockSession ~= session then return end
+                if code ~= 0 or trim(out) ~= "screen=locked" then lockSession = nil; return end
+                session.dark = true
+                restoreLockedScreen(session)
+            end)
+    end
+end
+
 local function handleScreenChange()
     local previouslyVisible = monitorConnected
     -- Launch the time-critical command before display and audio enumeration.
@@ -382,6 +420,7 @@ local function handleScreenChange()
         lastLid = current
         if previous ~= current then recordSpeaker("closed=" .. current) end
         if previous == "No" and current == "Yes" then
+            lockSession = nil
             cancelLight()
             if AUTO_SPEAKER_MODE and previouslyVisible and monitorUSBConnected() then runMonitorCommand("speaker-dark") end
             windowEvent("close")
@@ -407,12 +446,13 @@ local function configureWatchers()
     if usbWatcher then usbWatcher:stop(); usbWatcher=nil end
     if wakeWatcher then wakeWatcher:stop(); wakeWatcher=nil end
     if wakeTimer then wakeTimer:stop(); wakeTimer=nil end
-    if TRACK_LID or AUTO_MONITOR_AUDIO or AUTO_SOURCE then
+    if TRACK_LID or AUTO_MONITOR_AUDIO or AUTO_SOURCE or config.lockSpeaker then
         attached = monitorUSBConnected()
         local function handleUSB(device)
             if not isMonitorUSB(device) then return end
             if device.eventType == "added" then
                 if AUTO_SOURCE and attached then return end
+                lockSession = nil
                 attached = true
                 requestLight("USB")
                 if TRACK_LID then
@@ -423,6 +463,7 @@ local function configureWatchers()
                 windowEvent("usb")
                 if lastLid == "No" then windowEvent("layout") end
             elseif device.eventType == "removed" and attached then
+                lockSession = nil
                 attached = false
                 resetAudioSelection()
                 cancelLight()
@@ -439,7 +480,7 @@ local function configureWatchers()
     else
         redmiUSBEvent = nil
     end
-    if TRACK_LID then
+    if TRACK_LID or config.lockSpeaker then
         local function checkOpen()
             if lastLid == "Yes" then handleScreenChange() end
             local stamp = lidOpenTime()
@@ -454,6 +495,8 @@ local function configureWatchers()
         end
         wakeWatcher = hs.caffeinate.watcher.new(function(event)
             local events = hs.caffeinate.watcher
+            lockEvent(event, events)
+            if not TRACK_LID then return end
             if event == events.systemWillSleep or event == events.screensDidSleep then
                 if wakeTimer then wakeTimer:stop(); wakeTimer = nil end
                 if lastLid ~= "Yes" then handleScreenChange() end
@@ -480,6 +523,7 @@ local mediaCommands, controlOnly, rawCommands = assert(loadfile(root .. "/module
 function airMonitorStatus()
     return {usb=monitorUSBConnected(), screen=monitorConnected, audio=isTVAudioSelected(),
         pending=not not (monitorBusy or wakeTask or pendingLight or lightTimer or activeDark),
+        lockSpeaker=not not (config.lockSpeaker and redmiWakeWatcher and redmiUSBWatcher),
         autoSource=not not (AUTO_SOURCE and redmiUSBWatcher)}
 end
 
@@ -569,7 +613,8 @@ return function(changed)
     if changed.dockGap or changed.dockAnchor then
         configureWindows(changed.dockGap,changed.dockAnchor)
     end
-    if wasTracking~=TRACK_LID or changed.autoAudio or changed.autoSource then
+    if changed.lockSpeaker then lockSession = nil end
+    if changed.lockSpeaker or wasTracking~=TRACK_LID or changed.autoAudio or changed.autoSource then
         lastLid=TRACK_LID and lidState() or nil
         seenOpen=math.max(lidOpenTime(),math.floor(hs.timer.secondsSinceEpoch()))
         configureWatchers()

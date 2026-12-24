@@ -1,6 +1,8 @@
 local root = debug.getinfo(1,"S").source:match("^@(.+)/modules/")
 
 
+local keys=dofile(root.."/core/mouse-keys.lua")
+
 -- A pending single only exists on buttons with a double binding.
 local function bindings(config, after, fire)
     local buttons = {}
@@ -13,11 +15,22 @@ local function bindings(config, after, fire)
         if click~="native" or double~="none" or hold~="none" then
             local b = {}
             buttons[i] = b
+            -- With competing gestures we only know the action after recognition.
+            local mods,key=keys.parse(click)
+            local direct = mods and not key and double=="none" and hold=="none"
             function b.down()
                 if b.pressed then return end
                 b.pressed,b.fired,b.second=true,false,b.single~=nil
                 cancel(b,"single")
-                if hold~="none" then
+                if direct then
+                    b.fired=true
+                    -- Consume mouseDown first so its original flags don't overwrite
+                    -- the modifier we post back at the HID tap.
+                    b.timer=after(0.005,function()
+                        b.timer=nil
+                        fire(click,i,true)
+                    end)
+                elseif hold~="none" then
                     b.timer=after(0.25,function()
                         b.timer,b.fired=nil,true
                         if b.second then fire(click,i) end
@@ -30,6 +43,9 @@ local function bindings(config, after, fire)
             end
             function b.up()
                 if not b.pressed then return false end
+                if direct then
+                    if b.timer then fire(click,i) else fire(click,i,false) end
+                end
                 b.pressed=false
                 cancel(b,"timer")
                 if not b.fired then
@@ -40,7 +56,9 @@ local function bindings(config, after, fire)
                 return true
             end
             function b.reset()
-                cancel(b,"timer"); cancel(b,"single"); b.pressed=false
+                if direct and b.pressed and not b.timer then fire(click,i,false) end
+                cancel(b,"timer"); cancel(b,"single")
+                b.pressed=false
             end
         end
     end
@@ -52,7 +70,9 @@ local function start(hs, config, zoom, capture, mouseWake)
     local event=hs.eventtap.event
     local t,p=event.types,event.properties
     local marker=0x4D4F5553
-    local function fire(action,button)
+    local postModifier=assert(package.loadlib(root.."/.state/finder-wheel.so","luaopen_mouse_modifier"))
+    local send=keys.sender(hs,postModifier)
+    local function fire(action,button,down)
         if action=="none" then return end
         if action=="ocr" then
             if capture then capture() else hs.alert.show("请先启用 OCR识别") end
@@ -63,12 +83,7 @@ local function start(hs, config, zoom, capture, mouseWake)
                     :setProperty(p.eventSourceUserData,marker):post()
             end
         else
-            local mods={}
-            for part in action:gmatch("[^+]+") do mods[#mods+1]=part end
-            local key=table.remove(mods)
-            if key=="returnKey" then key="return" end
-            event.newKeyEvent(mods,key,true):post()
-            event.newKeyEvent(mods,key,false):post()
+            send(action,down)
         end
     end
     local buttons=bindings(config,hs.timer.doAfter,fire)
@@ -90,7 +105,7 @@ local function start(hs, config, zoom, capture, mouseWake)
     local wheel=install(function(step,x,y)
         return zoom.wheelStep(hs,config,step,x,y)
     end, config.finderModifier=="alt",config.mouseSpeed,config.mouseReverse,
-        config.mouseHorizontal,config.mouseZoom,config.finderZoom,config.profile=="mac-mini")
+        config.mouseHorizontal,config.mouseZoom,config.finderZoom,config.profile=="mac-mini",config.mousePrecise~=false)
     local paused, fallback
     local function stop()
         wheel:stop()
@@ -114,6 +129,8 @@ local function start(hs, config, zoom, capture, mouseWake)
     switch(original)
     return {
         setReverse=function(value) wheel:setReverse(value) end,
+        setSpeed=function(value) wheel:setSpeed(value) end,
+        setPrecise=function(value) wheel:setPrecise(value) end,
         status=function()
             if paused then return "original" end
             return wheel:isEnabled() and (not tap or tap:isEnabled()) and "active" or "error"
