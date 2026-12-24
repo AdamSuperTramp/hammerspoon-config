@@ -14,12 +14,6 @@ local function trim(text)
 end
 
 local function showMonitorResult(output)
-    local brightness = output:match("brightness=(%d+)")
-    if brightness then
-        hs.alert.show("Redmi 背光 " .. brightness .. "%", 1)
-        return
-    end
-
     local source = output:match("source=([^\r\n]+)")
     if source then
         hs.alert.show("输入源：" .. source, 1)
