@@ -91,6 +91,16 @@ if prefs then
         if changed.pocketSync and pocketSync then pocketSync.setEnabled(config.pocketSync) end
         if updateProfile then updateProfile(changed) end
     end
+    function updatePocketPrefs(patch)
+        if mini or type(patch) ~= "table" then return false end
+        local nextValues = {}
+        for k, val in pairs(prefs.values) do nextValues[k] = val end
+        for _, k in ipairs({"pocketSync", "pocketDest", "pocketAutoEject"}) do
+            if patch[k] ~= nil then nextValues[k] = patch[k] end
+        end
+        local ok, saved = pcall(prefs.apply, nextValues, update)
+        return ok and saved or false
+    end
     function showAirCenter(resume)
         if not airCenter then
             airCenter = assert(loadfile(root .. "/modules/air-center.lua"))(root, prefs, update, mini, config.controller, pocketSync)

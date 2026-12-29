@@ -49,18 +49,32 @@ end run
 """
 
 
-def read_hs_dest() -> str:
+def read_hs_prefs() -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "pocketSync": True,
+        "pocketDest": DEFAULT_DEST,
+        "pocketAutoEject": 60,
+    }
     try:
         with HS_PLIST.open("rb") as fh:
             data = plistlib.load(fh)
         prefs = data.get("airCenter.v1")
         if isinstance(prefs, dict):
+            if isinstance(prefs.get("pocketSync"), bool):
+                result["pocketSync"] = prefs["pocketSync"]
             dest = prefs.get("pocketDest")
             if isinstance(dest, str) and dest.strip():
-                return dest.strip()
+                result["pocketDest"] = dest.strip()
+            eject = prefs.get("pocketAutoEject")
+            if isinstance(eject, int) and eject in {0, 1, 30, 60, 180, 300}:
+                result["pocketAutoEject"] = eject
     except (OSError, plistlib.InvalidFileException, ValueError):
         pass
-    return DEFAULT_DEST
+    return result
+
+
+def read_hs_dest() -> str:
+    return read_hs_prefs()["pocketDest"]
 
 
 def resolve_dest_raw(dest: str | None) -> str:
@@ -595,6 +609,49 @@ def cmd_reset(volume: Path, dest_raw: str | None, state_path: Path) -> dict[str,
     return payload
 
 
+def cmd_prefs(
+    state_path: Path,
+    set_sync: int | None,
+    set_dest: str | None,
+    set_auto_eject: int | None,
+) -> dict[str, Any]:
+    patch_parts: list[str] = []
+    if set_sync is not None:
+        patch_parts.append(f"pocketSync={'true' if set_sync else 'false'}")
+    if set_dest is not None:
+        normalized = "" if set_dest.strip() in ("", DEFAULT_DEST) else display_dest(set_dest)
+        escaped = normalized.replace("\\", "\\\\").replace('"', '\\"')
+        patch_parts.append(f'pocketDest="{escaped}"')
+    if set_auto_eject is not None:
+        patch_parts.append(f"pocketAutoEject={set_auto_eject}")
+
+    ok = True
+    error: str | None = None
+    if patch_parts:
+        hs_bin = "/Applications/Hammerspoon.app/Contents/Frameworks/hs/hs"
+        if not os.path.isfile(hs_bin):
+            hs_bin = shutil.which("hs") or hs_bin
+        lua_expr = f"print(updatePocketPrefs and updatePocketPrefs({{{', '.join(patch_parts)}}}) and 'OK' or 'FAIL')"
+        proc = subprocess.run([hs_bin, "-c", lua_expr], capture_output=True, text=True, check=False)
+        if proc.returncode != 0 or "OK" not in (proc.stdout or ""):
+            ok = False
+            error = "未能写入 Hammerspoon 配置，请确认 Hammerspoon 正在运行"
+
+    prefs = read_hs_prefs()
+    state = load_state(state_path)
+    payload: dict[str, Any] = {
+        "ok": ok,
+        "pocketSync": prefs["pocketSync"],
+        "pocketDest": display_dest(prefs["pocketDest"]),
+        "pocketAutoEject": prefs["pocketAutoEject"],
+        "importedCount": len(state.get("imported", {})),
+        "lastSync": state.get("lastSync"),
+    }
+    if error:
+        payload["error"] = error
+    return payload
+
+
 def cmd_sync(volume: Path, dest_raw: str | None, state_path: Path, via: str) -> dict[str, Any]:
     dest = resolve_dest(dest_raw)
     state = load_state(state_path)
@@ -689,11 +746,14 @@ def cmd_sync(volume: Path, dest_raw: str | None, state_path: Path, via: str) -> 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Pocket 4 incremental media importer")
-    parser.add_argument("action", choices=("status", "sync", "reset", "clean"))
+    parser.add_argument("action", choices=("status", "sync", "reset", "clean", "prefs"))
     parser.add_argument("--volume", default=DEFAULT_VOLUME)
     parser.add_argument("--dest", default="auto")
     parser.add_argument("--state", required=True)
     parser.add_argument("--via", choices=("finder", "direct"), default="finder")
+    parser.add_argument("--set-sync", type=int, choices=(0, 1), default=None)
+    parser.add_argument("--set-dest", default=None)
+    parser.add_argument("--set-auto-eject", type=int, choices=(0, 1, 30, 60, 180, 300), default=None)
     args = parser.parse_args(argv)
 
     volume = Path(args.volume)
@@ -704,6 +764,8 @@ def main(argv: list[str]) -> int:
         payload = cmd_reset(volume, args.dest, state_path)
     elif args.action == "clean":
         payload = cmd_clean(volume, args.dest, state_path)
+    elif args.action == "prefs":
+        payload = cmd_prefs(state_path, args.set_sync, args.set_dest, args.set_auto_eject)
     else:
         payload = cmd_sync(volume, args.dest, state_path, args.via)
     print(json.dumps(payload, ensure_ascii=False))
