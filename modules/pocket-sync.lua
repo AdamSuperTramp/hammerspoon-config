@@ -4,6 +4,8 @@ local M = {}
 local VOLUME_PATH = "/Volumes/Pocket4"
 local DEFAULT_DEST = "~/Movies/Pocket"
 local PYTHON = "/opt/homebrew/bin/python3"
+local TRIO_PREFIX = "com.lingsmbp.StatusTrio.dev.redmiair."
+local HS_SENDER = "org.hammerspoon.Hammerspoon"
 
 local function formatBytes(bytes)
     bytes = tonumber(bytes) or 0
@@ -47,7 +49,14 @@ M.expandHome = expandHome
 function M.start(hs, root, config, onUpdate)
     local script = root .. "/tools/pocket/sync.py"
     local stateFile = root .. "/.state/pocket4-sync.json"
-    local watcher, debounceTimer, statusTask, syncTask, chooseTask, mountNotice
+    local watcher, debounceTimer, statusTask, syncTask, chooseTask, mountNotice, trioWatcher
+    local externalSyncing = false
+
+    local function notifyTrio(name)
+        if hs.distributednotifications and hs.distributednotifications.post then
+            pcall(hs.distributednotifications.post, TRIO_PREFIX .. name, HS_SENDER)
+        end
+    end
 
     local function currentDest()
         local d = config.pocketDest
@@ -126,6 +135,7 @@ function M.start(hs, root, config, onUpdate)
             else
                 notifyUser("Pocket 4 暂无新素材", "没有需要新增同步的视频或照片")
             end
+            notifyTrio("pocketChanged")
             if onUpdate then pcall(onUpdate, result) end
             if cb then cb(result) end
         end)
@@ -137,6 +147,7 @@ function M.start(hs, root, config, onUpdate)
             return
         end
         runPython("reset", function(result)
+            notifyTrio("pocketChanged")
             if onUpdate then pcall(onUpdate, result) end
             if cb then cb(result) end
         end)
@@ -144,7 +155,7 @@ function M.start(hs, root, config, onUpdate)
 
     -- Single primary action button avoids macOS collapsing actions into an "Options" dropdown.
     local function promptMount(info)
-        if syncTask then return end
+        if syncTask or externalSyncing then return end
         local count = info.pendingCount or 0
         if not info.mounted or count <= 0 then return end
         clearMountNotice()
@@ -192,15 +203,43 @@ function M.start(hs, root, config, onUpdate)
         end)
     end
 
+    local function startTrioWatcher()
+        if trioWatcher or not (hs.distributednotifications and hs.distributednotifications.new) then return end
+        trioWatcher = hs.distributednotifications.new(function(name)
+            if name == TRIO_PREFIX .. "pocketSyncStarted" then
+                externalSyncing = true
+                if debounceTimer then debounceTimer:stop(); debounceTimer = nil end
+                clearMountNotice()
+            elseif name == TRIO_PREFIX .. "pocketSyncFinished" then
+                externalSyncing = false
+                clearMountNotice()
+                status(function(result)
+                    if onUpdate then pcall(onUpdate, result) end
+                end)
+            end
+        end, nil, "com.lingsmbp.StatusTrio.dev.redmiair")
+        if trioWatcher then trioWatcher:start() end
+    end
+
+    local function stopTrioWatcher()
+        if trioWatcher then
+            pcall(function() trioWatcher:stop() end)
+            trioWatcher = nil
+        end
+        externalSyncing = false
+    end
+
     local function setEnabled(enabled)
         if debounceTimer then debounceTimer:stop(); debounceTimer = nil end
         if enabled then
+            startTrioWatcher()
             if not watcher and hs.fs and hs.fs.volume and hs.fs.volume.new then
                 watcher = hs.fs.volume.new(handleVolume)
                 if watcher then watcher:start() end
             end
         else
             clearMountNotice()
+            stopTrioWatcher()
             if watcher then watcher:stop(); watcher = nil end
         end
     end
