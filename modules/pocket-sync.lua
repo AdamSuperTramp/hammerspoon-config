@@ -49,8 +49,12 @@ M.expandHome = expandHome
 function M.start(hs, root, config, onUpdate)
     local script = root .. "/tools/pocket/sync.py"
     local stateFile = root .. "/.state/pocket4-sync.json"
-    local watcher, debounceTimer, statusTask, syncTask, chooseTask, mountNotice, trioWatcher
+    local watcher, debounceTimer, ejectTimer, statusTask, syncTask, chooseTask, ejectTask, mountNotice, trioWatcher
     local externalSyncing = false
+
+    local function cancelAutoEject()
+        if ejectTimer then ejectTimer:stop(); ejectTimer = nil end
+    end
 
     local function notifyTrio(name)
         if hs.distributednotifications and hs.distributednotifications.post then
@@ -82,6 +86,35 @@ function M.start(hs, root, config, onUpdate)
         elseif hs.alert and hs.alert.show then
             hs.alert.show(title .. "：" .. text, 2.5)
         end
+    end
+
+    local function ejectVolume(reasonText)
+        cancelAutoEject()
+        if ejectTask or syncTask or externalSyncing then return end
+        if not (hs.fs and hs.fs.attributes and hs.fs.attributes(VOLUME_PATH, "mode") == "directory") then
+            return
+        end
+        ejectTask = hs.task.new("/usr/sbin/diskutil", function(code)
+            ejectTask = nil
+            if code == 0 then
+                clearMountNotice()
+                notifyUser("Pocket 4 已安全推出", reasonText or "可以拔掉数据线了")
+                notifyTrio("pocketChanged")
+            else
+                notifyUser("Pocket 4 暂无法自动推出", "磁盘正被其他程序占用，请稍后手动推出")
+            end
+        end, {"eject", VOLUME_PATH})
+        if not ejectTask or not ejectTask:start() then ejectTask = nil end
+    end
+
+    local function scheduleAutoEject()
+        cancelAutoEject()
+        local delay = tonumber(config.pocketAutoEject) or 0
+        if delay <= 0 then return end
+        ejectTimer = hs.timer.doAfter(delay, function()
+            ejectTimer = nil
+            ejectVolume("同步完成已自动安全推出，可直接拔线")
+        end)
     end
 
     local function runPython(action, cb)
@@ -119,6 +152,7 @@ function M.start(hs, root, config, onUpdate)
 
     local function sync(cb)
         clearMountNotice()
+        cancelAutoEject()
         if syncTask then
             if cb then cb({ok = false, busy = "sync", dest = currentDest(), error = "正在同步中，请稍候"}) end
             return
@@ -135,6 +169,7 @@ function M.start(hs, root, config, onUpdate)
             elseif (result.copied or 0) > 0 then
                 notifyUser("Pocket 4 同步完成",
                     string.format("已同步 %d 个文件（%s）到 %s", result.copied, formatBytes(result.copiedBytes), result.dest or currentDest()))
+                if (result.pendingCount or 0) == 0 then scheduleAutoEject() end
             else
                 notifyUser("Pocket 4 暂无新素材", "没有需要新增同步的视频或照片")
             end
@@ -189,6 +224,7 @@ function M.start(hs, root, config, onUpdate)
     local function handleVolume(event, info)
         if not config.pocketSync then return end
         if event == hs.fs.volume.didUnmount and type(info) == "table" and info.path == VOLUME_PATH then
+            cancelAutoEject()
             clearMountNotice()
             return
         end
@@ -215,8 +251,9 @@ function M.start(hs, root, config, onUpdate)
     local function startTrioWatcher()
         if trioWatcher or not (hs.distributednotifications and hs.distributednotifications.new) then return end
         trioWatcher = hs.distributednotifications.new(function(name)
-            if name == TRIO_PREFIX .. "pocketSyncStarted" then
+            if name == TRIO_PREFIX .. "pocketSyncStarted" or name == TRIO_PREFIX .. "pocketCleanStarted" then
                 externalSyncing = true
+                cancelAutoEject()
                 if debounceTimer then debounceTimer:stop(); debounceTimer = nil end
                 clearMountNotice()
             elseif name == TRIO_PREFIX .. "pocketSyncFinished" then
@@ -224,6 +261,19 @@ function M.start(hs, root, config, onUpdate)
                 clearMountNotice()
                 status(function(result)
                     if onUpdate then pcall(onUpdate, result) end
+                    if result.mounted and (result.pendingCount or 0) == 0 then
+                        scheduleAutoEject()
+                    end
+                end)
+            elseif name == TRIO_PREFIX .. "pocketCleanFinished" then
+                externalSyncing = false
+                clearMountNotice()
+                cancelAutoEject()
+                status(function(result)
+                    if onUpdate then pcall(onUpdate, result) end
+                    if result.mounted and (result.pendingCount or 0) == 0 and (result.cleanableCount or 0) == 0 then
+                        ejectVolume("已清理卡内素材并自动安全推出，可直接拔线")
+                    end
                 end)
             end
         end, nil, "com.lingsmbp.StatusTrio.dev.redmiair")
@@ -292,6 +342,7 @@ function M.start(hs, root, config, onUpdate)
 
     local function stop()
         setEnabled(false)
+        cancelAutoEject()
         if statusTask then pcall(function() statusTask:terminate() end); statusTask = nil end
         if chooseTask then pcall(function() chooseTask:terminate() end); chooseTask = nil end
     end
@@ -302,6 +353,7 @@ function M.start(hs, root, config, onUpdate)
         status = status,
         sync = sync,
         reset = reset,
+        eject = ejectVolume,
         chooseDir = chooseDir,
         openDir = openDir,
         setEnabled = setEnabled,

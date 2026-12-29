@@ -4,7 +4,8 @@ const sent = [], render = () => {}, post = (a, d) => sent.push([a, d.operation])
 const state = x => x, ok = state, bad = state
 const nonDefault = () => false
 const toggle = k => `<input data-key="${k}">`
-const v = {pocketSync: true, pocketDest: ''}
+const control = k => `<select data-key="${k}"></select>`
+const v = {pocketSync: true, pocketDest: '', pocketAutoEject: 60}
 const code = html.slice(html.indexOf('let pocket='), html.indexOf('function toggle('))
 const api = eval(code + ';({set:x=>pocket=x,pocketRequest,pocketStatus,pocketBytes,card:()=>pocketCard({id:"pocketSync",name:"Pocket 4 导入",desc:"",all:["pocketSync","pocketDest"]},"")})')
 

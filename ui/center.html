@@ -284,6 +284,7 @@ const fields={
   mouseHorizontal:['Shift 横向滚动'],mouseZoom:['Control 缩放网页、图片和 PDF'],
   ocrKey:['快捷键',x=>'⇧ ⌘ '+x],duration:['提示时长',x=>x+' 秒'],sound:['提示音'],
   pocketDest:['目标文件夹',x=>x||'~/Movies/Pocket'],
+  pocketAutoEject:['同步后自动推出',x=>x===0?'关闭':x<60?x+' 秒':(x/60)+' 分钟'],
   finderModifier:['修饰键',x=>x==='ctrl'?'⌃ Control':'⌥ Option'],finderStep:['缩放幅度',x=>x+' px'],reverse:['反向缩放'],
   brightnessStep:['调节幅度',x=>x+'%'],volumeStep:['步长',x=>x+' 级'],firstKey:['快捷键组',x=>'⌃ '+x+' – '+(x+3)]
 }
@@ -381,6 +382,7 @@ function pocketCard(f,info){
  `<p>${f.desc}</p>`+(pocket.error?`<p class="warn">${esc(pocket.error)}</p>`:'')+
  (v.pocketSync?`<div class="row param">当前状态<div class="right">${pocketStatus()}${button('status','刷新',!!pocket.busy)}</div></div>`+
  `<div class="row param">目标文件夹<div class="right"><span title="${esc(dest)}">${esc(dest)}</span>${button('choose','选择目录',!!pocket.busy)}</div></div>`+
+ control('pocketAutoEject')+
  last+`<div class="row param"><div class="right">${button('reset','重置记录',!canReset)}${button('open','打开目录')}${button('sync',syncLabel,!canSync)}</div></div>`:'')+'</article>'
 }
 function toggle(k,name){
@@ -408,7 +410,7 @@ function features(){
   if(model.mini)return common
   const source=['USB-C','HDMI 1','HDMI 2','电视桌面'].map((n,i)=>[n,'⌃ '+(v.firstKey+i)])
   return [...common,
-    [2,'pocketSync','Pocket 4 导入','插线挂载 Pocket 4 时发送系统通知，按日期建文件夹增量同步视频和照片。',pocketStatus(),[],['pocketDest']],
+    [2,'pocketSync','Pocket 4 导入','插线挂载 Pocket 4 时发送系统通知，按日期建文件夹增量同步视频和照片。',pocketStatus(),[],['pocketDest','pocketAutoEject']],
     [2,'miniFiles','Mac mini 文件访问','从访达打开 Mac mini 主目录，自动选择时优先使用家庭局域网。',fileStatus()],
     [4,'sources','输入源切换','通过 USB 切换信号源或返回米家桌面，并通知 Mac 看板刷新。',gate||ready,source,['firstKey']],
     [4,'lockSpeaker','锁屏联动','Air 锁屏后等屏幕熄灭，再让 USB-C 显示器进入音箱模式，解锁时恢复。',!s.wake||!s.cable?bad('未加载'):!s.usb?state('等待 USB'):ready],

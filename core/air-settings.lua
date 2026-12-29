@@ -15,18 +15,19 @@ local defaults = {
     lockSpeaker=config.lockSpeaker ~= false,
     autoSource=config.autoSource ~= false,
     dockGap=not not config.dockGap, dockAnchor=not not config.dockAnchor,
-    pocketSync=config.pocketSync ~= false, pocketDest="",
+    pocketSync=config.pocketSync ~= false, pocketDest="", pocketAutoEject=60,
 }
 local options = {
     mouseSpeed={0,1,2,3},
     finderModifier={"ctrl","alt"}, finderStep={4,8,12,16,20,24}, ocrKey={"A","R","T","X","Z"},
     duration={0.8,1.5,2,3}, firstKey={1,5}, brightnessStep={5,10,15,20}, volumeStep={1,2,3,5,10},
+    pocketAutoEject={0,30,60,180,300},
 }
 if config.profile == "mac-mini" then
     -- The mini profile owns its existing LAN controls and wake behaviour.
     for _, key in ipairs({"sources", "firstKey", "brightness", "brightnessStep", "volume", "volumeStep",
                           "autoAudio", "speakerMode", "autoSource", "lockSpeaker", "dockGap", "dockAnchor",
-                          "pocketSync", "pocketDest"}) do
+                          "pocketSync", "pocketDest", "pocketAutoEject"}) do
         defaults[key], options[key] = nil, nil
     end
 end
