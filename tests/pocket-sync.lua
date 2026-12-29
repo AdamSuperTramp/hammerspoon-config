@@ -41,7 +41,7 @@ assert(mod.formatBytes(2048) == "2 KB")
 assert(mod.formatBytes(21879984) == "20.9 MB")
 
 local watcherStarted, watcherStopped, noticeSent = 0, 0, 0
-local timerCalled, noticeAttrs = false, nil
+local statusRan, noticeAttrs = false, nil
 local fakeHs = {
     fs = {
         volume = {
@@ -68,20 +68,19 @@ local fakeHs = {
     },
     timer = {
         doAfter = function()
-            timerCalled = true
             return {stop = function() end}
         end,
     },
-    task = {new = function() return nil end},
+    task = {new = function() statusRan = true; return nil end},
     json = {decode = function() return nil end},
 }
 local cfg = {pocketSync = true, pocketDest = ""}
 local ctrl = mod.start(fakeHs, root, cfg)
 assert(ctrl.watching() and watcherStarted == 1)
 ctrl._handleVolume("didMount", {path = "/Volumes/OtherDrive"})
-assert(not timerCalled)
+assert(not statusRan)
 ctrl._handleVolume("didMount", {path = "/Volumes/Pocket4"})
-assert(timerCalled)
+assert(statusRan)
 ctrl._promptMount({mounted = true, pendingCount = 3, pendingBytes = 1048576})
 assert(noticeSent == 1 and noticeAttrs.hasActionButton == true and noticeAttrs.actionButtonTitle == "立即同步")
 ctrl.setEnabled(false)

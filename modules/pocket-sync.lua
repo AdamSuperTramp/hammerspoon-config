@@ -58,6 +58,9 @@ function M.start(hs, root, config, onUpdate)
         end
     end
 
+    -- Resolve lazy extensions upfront so the first mount event has zero loader stall.
+    pcall(function() return hs.json.decode, hs.notify.new end)
+
     local function currentDest()
         local d = config.pocketDest
         if type(d) ~= "string" or d == "" then return DEFAULT_DEST end
@@ -192,15 +195,21 @@ function M.start(hs, root, config, onUpdate)
         if event ~= hs.fs.volume.didMount then return end
         if type(info) ~= "table" or info.path ~= VOLUME_PATH then return end
         if debounceTimer then debounceTimer:stop(); debounceTimer = nil end
-        debounceTimer = hs.timer.doAfter(0.6, function()
-            debounceTimer = nil
+        local function checkMount(allowRetry)
             status(function(result)
                 if onUpdate then pcall(onUpdate, result) end
                 if result.mounted and (result.pendingCount or 0) > 0 then
                     promptMount(result)
+                elseif allowRetry and not result.mounted then
+                    debounceTimer = hs.timer.doAfter(0.15, function()
+                        debounceTimer = nil
+                        checkMount(false)
+                    end)
                 end
             end)
-        end)
+        end
+        -- Probe immediately on didMount (saves ~600ms); retry once only if DCIM is not ready yet.
+        checkMount(true)
     end
 
     local function startTrioWatcher()
