@@ -1,4 +1,4 @@
-local root, prefs, update, mini, controller = ...
+local root, prefs, update, mini, controller, pocket = ...
 local center = {}
 local native = assert(loadfile(root.."/modules/air-native.lua"))(hs)
 local function snapshot()
@@ -9,13 +9,14 @@ local function snapshot()
     return {
         usb=monitor.usb, audio=monitor.audio, screen=monitor.screen,
         tap=diag.tap, secure=diag.secureInput,
-        busy=diag.busy or monitor.pending or (screenOCRBusy and screenOCRBusy()) or false,
+        busy=diag.busy or monitor.pending or (screenOCRBusy and screenOCRBusy()) or (pocket and pocket.busy()) or false,
         ocr=not not (screenOCRHotkey and screenOCRHotkey.enabled),
         mouse=airMouse and airMouse.status() or "off",
         finder=finderZoom and (finderZoom.enabled() and "active" or "idle") or "off",
         anchor=anchor and (anchor.active and "active" or "idle") or "off",
         gap=gap and (gap.tracking and "active" or "idle") or "off",
         autoSource=not not monitor.autoSource,
+        pocketWatcher=pocket and pocket.watching() or false,
         wake=mini and monitor.wake or redmiWakeWatcher~=nil, cable=redmiUSBWatcher~=nil,
         entry=airCenterMenu ~= nil
     }
@@ -70,12 +71,41 @@ local function miniFiles(operation)
     if not filesTask or not filesTask:start() then done(-1,"") end
 end
 
+local function pocketAction(operation)
+    if mini or not pocket then return end
+    local owner = center.task
+    local function finish(result)
+        if owner and center.task == owner then reply("updateStatus",{pocket=result}) end
+    end
+    if operation == "status" then return pocket.status(finish) end
+    if operation == "sync" then return pocket.sync(finish) end
+    if operation == "open" then pocket.openDir(); return end
+    if operation == "choose" then
+        return pocket.chooseDir(function(chosen)
+            if not chosen then return pocket.status(finish) end
+            local nextValues = {}
+            for k, val in pairs(prefs.values) do nextValues[k] = val end
+            nextValues.pocketDest = chosen
+            local ok, saved = pcall(prefs.apply, nextValues, update)
+            if not ok or not saved then
+                return finish({error="无法保存目标目录，请检查路径"})
+            end
+            if owner and center.task == owner then reply("updateStatus",{pocketDest=chosen}) end
+            pocket.status(finish)
+        end)
+    end
+end
+
 local function receive(data)
     if type(data)~="table" then return end
     if data.action=="miniFiles" then return miniFiles(data.operation) end
+    if data.action=="pocket" then return pocketAction(data.operation) end
     if data.action=="ready" then
         miniFiles("status")
-        if not mini then signal({operation="status",seconds=10}) end
+        if not mini then
+            signal({operation="status",seconds=10})
+            pocketAction("status")
+        end
         center.openMS=(hs.timer.absoluteTime()-center.started)/1e6
         return
     end
@@ -84,7 +114,7 @@ local function receive(data)
         local message=native.handle(data)
         return reply("nativeResult",{prefs=native.snapshot(),message=message})
     end
-    if data.action=="refresh" then miniFiles("status"); return reply("updateStatus",snapshot()) end
+    if data.action=="refresh" then miniFiles("status"); pocketAction("status"); return reply("updateStatus",snapshot()) end
     if data.action~="save" then return end
     local v = data.values
     if type(v)~="table" then return reply("warn","设置格式错误") end
@@ -138,6 +168,11 @@ function center.open(resume)
     if not task or not task:setInput(hs.json.encode(payload).."\n"):start() then
         center.task=nil
         hs.alert.show("无法打开功能中心，请重新构建")
+    end
+end
+function center.pushPocket(result)
+    if center.task and center.task:isRunning() then
+        reply("updateStatus",{pocket=result})
     end
 end
 return center

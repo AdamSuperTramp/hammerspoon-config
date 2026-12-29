@@ -35,6 +35,15 @@ hammerspoonConfigRoot = root
 
 if prefs then
     local zoom = dofile(root .. "/modules/finder-zoom.lua")
+    local pocketSync
+    if not mini then
+        local okPocket, mod = pcall(function()
+            return dofile(root .. "/modules/pocket-sync.lua").start(hs, root, config, function(result)
+                if airCenter and airCenter.pushPocket then airCenter.pushPocket(result) end
+            end)
+        end)
+        if okPocket and mod then pocketSync = mod else print("Pocket sync module unavailable", mod) end
+    end
     local function startPointer()
         if airMouse then airMouse.stop()
         elseif finderZoom then finderZoom.stop() end
@@ -49,6 +58,7 @@ if prefs then
     end
     hs.shutdownCallback=function()
         if airMouse then airMouse.stop() end
+        if pocketSync then pocketSync.stop() end
     end
     local okPointer,errPointer=pcall(startPointer)
     if not okPointer then
@@ -78,11 +88,12 @@ if prefs then
             if changed.mouseSpeed then airMouse.setSpeed(config.mouseSpeed) end
             if changed.mousePrecise then airMouse.setPrecise(config.mousePrecise) end
         end
+        if changed.pocketSync and pocketSync then pocketSync.setEnabled(config.pocketSync) end
         if updateProfile then updateProfile(changed) end
     end
     function showAirCenter(resume)
         if not airCenter then
-            airCenter = assert(loadfile(root .. "/modules/air-center.lua"))(root, prefs, update, mini, config.controller)
+            airCenter = assert(loadfile(root .. "/modules/air-center.lua"))(root, prefs, update, mini, config.controller, pocketSync)
         end
         airCenter.open(resume)
     end

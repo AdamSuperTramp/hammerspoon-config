@@ -15,6 +15,7 @@ local defaults = {
     lockSpeaker=config.lockSpeaker ~= false,
     autoSource=config.autoSource ~= false,
     dockGap=not not config.dockGap, dockAnchor=not not config.dockAnchor,
+    pocketSync=config.pocketSync ~= false, pocketDest="",
 }
 local options = {
     mouseSpeed={0,1,2,3},
@@ -24,7 +25,8 @@ local options = {
 if config.profile == "mac-mini" then
     -- The mini profile owns its existing LAN controls and wake behaviour.
     for _, key in ipairs({"sources", "firstKey", "brightness", "brightnessStep", "volume", "volumeStep",
-                          "autoAudio", "speakerMode", "autoSource", "lockSpeaker", "dockGap", "dockAnchor"}) do
+                          "autoAudio", "speakerMode", "autoSource", "lockSpeaker", "dockGap", "dockAnchor",
+                          "pocketSync", "pocketDest"}) do
         defaults[key], options[key] = nil, nil
     end
 end
@@ -34,6 +36,10 @@ local function valid(k,v)
         if type(v)~="string" or #v>40 then return false end
         if v=="none" or v=="ocr" or (v=="native" and k:match("Click$")) then return true end
         return mouseKeys.parse(v)~=nil
+    end
+    if k == "pocketDest" and defaults[k] ~= nil then
+        if type(v) ~= "string" or #v > 260 or v:find("%c") or v:find("%.%.") then return false end
+        return v == "" or v:sub(1, 1) == "/" or v:sub(1, 2) == "~/"
     end
     if options[k] then
         for _, choice in ipairs(options[k]) do if v == choice then return true end end
