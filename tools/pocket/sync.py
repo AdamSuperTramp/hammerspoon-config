@@ -30,13 +30,18 @@ HS_PLIST = Path.home() / "Library/Preferences/org.hammerspoon.Hammerspoon.plist"
 
 FINDER_COPY_SCRIPT = r"""
 on run argv
-    set destFolder to POSIX file (item 1 of argv) as alias
+    set destRoot to POSIX file (item 1 of argv) as alias
+    set openRoot to (item 2 of argv) is "1"
+    set destFolder to POSIX file (item 3 of argv) as alias
     set srcItems to {}
-    repeat with i from 2 to count of argv
+    repeat with i from 4 to count of argv
         set end of srcItems to (POSIX file (item i of argv) as alias)
     end repeat
     tell application "Finder"
         activate
+        if openRoot then
+            open destRoot
+        end if
         duplicate srcItems to destFolder
     end tell
 end run
@@ -286,6 +291,8 @@ def copy_group_direct(
 
 
 def copy_group_finder(
+    dest_root: Path,
+    open_root: bool,
     day_dir: Path,
     items: list[dict[str, Any]],
     state: dict[str, Any],
@@ -323,7 +330,7 @@ def copy_group_finder(
     if not to_copy:
         return copied, copied_bytes, skipped, errors, canceled
 
-    argv = [str(day_dir)] + [str(item["src"]) for item in to_copy]
+    argv = [str(dest_root), "1" if open_root else "0", str(day_dir)] + [str(item["src"]) for item in to_copy]
     proc = subprocess.run(
         ["/usr/bin/osascript", "-e", FINDER_COPY_SCRIPT, *argv],
         capture_output=True,
@@ -432,10 +439,14 @@ def cmd_sync(volume: Path, dest_raw: str | None, state_path: Path, via: str) -> 
     errors: list[str] = []
     canceled = False
 
+    opened_finder = False
     for date_str in sorted(grouped.keys()):
         day_dir = planned_dirs[date_str]
         if via == "finder":
-            c, b, s, errs, was_canceled = copy_group_finder(day_dir, grouped[date_str], state, state_path)
+            c, b, s, errs, was_canceled = copy_group_finder(
+                dest, not opened_finder, day_dir, grouped[date_str], state, state_path
+            )
+            opened_finder = True
             copied += c
             copied_bytes += b
             skipped += s
