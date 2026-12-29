@@ -47,12 +47,19 @@ M.expandHome = expandHome
 function M.start(hs, root, config, onUpdate)
     local script = root .. "/tools/pocket/sync.py"
     local stateFile = root .. "/.state/pocket4-sync.json"
-    local watcher, debounceTimer, statusTask, syncTask, promptTask, chooseTask
+    local watcher, debounceTimer, statusTask, syncTask, chooseTask, mountNotice
 
     local function currentDest()
         local d = config.pocketDest
         if type(d) ~= "string" or d == "" then return DEFAULT_DEST end
         return d
+    end
+
+    local function clearMountNotice()
+        if mountNotice then
+            pcall(function() mountNotice:withdraw() end)
+            mountNotice = nil
+        end
     end
 
     local function notifyUser(title, text)
@@ -67,8 +74,12 @@ function M.start(hs, root, config, onUpdate)
 
     local function runPython(action, cb)
         local args = {"-B", script, action, "--volume", VOLUME_PATH, "--dest", currentDest(), "--state", stateFile}
-        local task = hs.task.new(PYTHON, function(code, out)
-            if action == "status" then statusTask = nil else syncTask = nil end
+        if action == "sync" then
+            table.insert(args, "--via")
+            table.insert(args, "finder")
+        end
+        local task = hs.task.new(PYTHON, function(_, out)
+            if action == "sync" then syncTask = nil else statusTask = nil end
             local ok, decoded = pcall(hs.json.decode, out or "")
             if ok and type(decoded) == "table" then
                 if cb then cb(decoded) end
@@ -77,11 +88,11 @@ function M.start(hs, root, config, onUpdate)
             end
         end, args)
         if not task or not task:start() then
-            if action == "status" then statusTask = nil else syncTask = nil end
+            if action == "sync" then syncTask = nil else statusTask = nil end
             if cb then cb({ok = false, mounted = false, dest = currentDest(), error = "无法启动同步脚本"}) end
             return false
         end
-        if action == "status" then statusTask = task else syncTask = task end
+        if action == "sync" then syncTask = task else statusTask = task end
         return true
     end
 
@@ -95,6 +106,7 @@ function M.start(hs, root, config, onUpdate)
     end
 
     local function sync(cb)
+        clearMountNotice()
         if syncTask then
             if cb then cb({ok = false, busy = "sync", dest = currentDest(), error = "正在同步中，请稍候"}) end
             return
@@ -102,6 +114,12 @@ function M.start(hs, root, config, onUpdate)
         runPython("sync", function(result)
             if result.error then
                 notifyUser("Pocket 4 同步异常", result.error)
+            elseif result.canceled then
+                if (result.copied or 0) > 0 then
+                    notifyUser("Pocket 4 同步已取消", string.format("已完成 %d 个文件（%s）", result.copied, formatBytes(result.copiedBytes)))
+                else
+                    notifyUser("Pocket 4 同步已取消", "未导入新文件")
+                end
             elseif (result.copied or 0) > 0 then
                 notifyUser("Pocket 4 同步完成",
                     string.format("已同步 %d 个文件（%s）到 %s", result.copied, formatBytes(result.copiedBytes), result.dest or currentDest()))
@@ -113,28 +131,53 @@ function M.start(hs, root, config, onUpdate)
         end)
     end
 
+    local function reset(cb)
+        if syncTask then
+            if cb then cb({ok = false, busy = "sync", dest = currentDest(), error = "正在同步中，请稍候"}) end
+            return
+        end
+        runPython("reset", function(result)
+            if onUpdate then pcall(onUpdate, result) end
+            if cb then cb(result) end
+        end)
+    end
+
+    -- Single primary action button avoids macOS collapsing actions into an "Options" dropdown.
     local function promptMount(info)
-        if promptTask or syncTask then return end
+        if syncTask then return end
         local count = info.pendingCount or 0
         if not info.mounted or count <= 0 then return end
-        local dest = info.dest or currentDest()
-        local msg = string.format("检测到 Pocket 4 有 %d 个新文件（约 %s），是否按拍摄日期增量同步到 %s？",
-            count, formatBytes(info.pendingBytes), dest)
-        local apple = string.format(
-            'button returned of (display dialog "%s" buttons {"跳过", "立即同步"} default button "立即同步" cancel button "跳过" with title "Pocket 4 导入" giving up after 60)',
-            escapeAppleScript(msg))
-        promptTask = hs.task.new("/usr/bin/osascript", function(code, out)
-            promptTask = nil
-            local choice = (out or ""):gsub("^%s+", ""):gsub("%s+$", "")
-            if code == 0 and choice == "立即同步" then
-                sync()
+        clearMountNotice()
+        local msg = string.format("发现 %d 个新文件（约 %s），按拍摄日期增量同步",
+            count, formatBytes(info.pendingBytes))
+        if hs.notify and hs.notify.new then
+            local types = hs.notify.activationTypes or {}
+            local notice = hs.notify.new(function(n)
+                local act = n and n.activationType and n:activationType()
+                clearMountNotice()
+                if act == types.actionButtonClicked or act == types.contentsClicked or act == nil then
+                    sync()
+                end
+            end, {
+                title = "Pocket 4 已连接",
+                informativeText = msg,
+                hasActionButton = true,
+                actionButtonTitle = "立即同步",
+                withdrawAfter = 0,
+            })
+            if notice then
+                mountNotice = notice
+                notice:send()
             end
-        end, {"-e", apple})
-        if not promptTask or not promptTask:start() then promptTask = nil end
+        end
     end
 
     local function handleVolume(event, info)
         if not config.pocketSync then return end
+        if event == hs.fs.volume.didUnmount and type(info) == "table" and info.path == VOLUME_PATH then
+            clearMountNotice()
+            return
+        end
         if event ~= hs.fs.volume.didMount then return end
         if type(info) ~= "table" or info.path ~= VOLUME_PATH then return end
         if debounceTimer then debounceTimer:stop(); debounceTimer = nil end
@@ -157,6 +200,7 @@ function M.start(hs, root, config, onUpdate)
                 if watcher then watcher:start() end
             end
         else
+            clearMountNotice()
             if watcher then watcher:stop(); watcher = nil end
         end
     end
@@ -188,7 +232,7 @@ function M.start(hs, root, config, onUpdate)
 
     local function openDir()
         local target = expandHome(currentDest())
-        if hs.fs and hs.fs.mkdir then
+        if hs.fs and hs.fs.attributes then
             pcall(function()
                 if not hs.fs.attributes(target, "mode") then
                     hs.execute(string.format('/bin/mkdir -p %q', target))
@@ -201,7 +245,6 @@ function M.start(hs, root, config, onUpdate)
     local function stop()
         setEnabled(false)
         if statusTask then pcall(function() statusTask:terminate() end); statusTask = nil end
-        if promptTask then pcall(function() promptTask:terminate() end); promptTask = nil end
         if chooseTask then pcall(function() chooseTask:terminate() end); chooseTask = nil end
     end
 
@@ -210,6 +253,7 @@ function M.start(hs, root, config, onUpdate)
     return {
         status = status,
         sync = sync,
+        reset = reset,
         chooseDir = chooseDir,
         openDir = openDir,
         setEnabled = setEnabled,
@@ -217,6 +261,7 @@ function M.start(hs, root, config, onUpdate)
         busy = function() return syncTask ~= nil end,
         stop = stop,
         _handleVolume = handleVolume,
+        _promptMount = promptMount,
     }
 end
 

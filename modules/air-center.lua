@@ -79,6 +79,7 @@ local function pocketAction(operation)
     end
     if operation == "status" then return pocket.status(finish) end
     if operation == "sync" then return pocket.sync(finish) end
+    if operation == "reset" then return pocket.reset(finish) end
     if operation == "open" then pocket.openDir(); return end
     if operation == "choose" then
         return pocket.chooseDir(function(chosen)

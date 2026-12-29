@@ -2,8 +2,9 @@
 """Incremental media importer for DJI Osmo Pocket 4 volumes.
 
 Scans <volume>/DCIM/ for video and photo files (whitelist), skips low-res .LRF
-and sidecar files, organizes into <dest>/YYYY-MM-DD/, and records imported
-fingerprints in a local state file without touching the camera card.
+and sidecar files, preserves original filenames, organizes into
+<dest>/YYYY-MM-DD_N/ folders, supports native macOS Finder copy (progress bar)
+or direct atomic copy, and records imported fingerprints in a local state file.
 """
 
 from __future__ import annotations
@@ -12,8 +13,10 @@ import argparse
 import datetime
 import json
 import os
+import plistlib
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -22,15 +25,50 @@ ALLOWED_EXTENSIONS = {".mp4", ".mov", ".jpg", ".jpeg", ".dng"}
 DEFAULT_VOLUME = "/Volumes/Pocket4"
 DEFAULT_DEST = "~/Movies/Pocket"
 DJI_DATE_RE = re.compile(r"DJI_(\d{4})(\d{2})(\d{2})\d{6}", re.IGNORECASE)
+DATE_DIR_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:_(\d+))?$")
+HS_PLIST = Path.home() / "Library/Preferences/org.hammerspoon.Hammerspoon.plist"
+
+FINDER_COPY_SCRIPT = r"""
+on run argv
+    set destFolder to POSIX file (item 1 of argv) as alias
+    set srcItems to {}
+    repeat with i from 2 to count of argv
+        set end of srcItems to (POSIX file (item i of argv) as alias)
+    end repeat
+    tell application "Finder"
+        duplicate srcItems to destFolder
+    end tell
+end run
+"""
+
+
+def read_hs_dest() -> str:
+    try:
+        with HS_PLIST.open("rb") as fh:
+            data = plistlib.load(fh)
+        prefs = data.get("airCenter.v1")
+        if isinstance(prefs, dict):
+            dest = prefs.get("pocketDest")
+            if isinstance(dest, str) and dest.strip():
+                return dest.strip()
+    except (OSError, plistlib.InvalidFileException, ValueError):
+        pass
+    return DEFAULT_DEST
+
+
+def resolve_dest_raw(dest: str | None) -> str:
+    raw = (dest or "").strip()
+    if not raw or raw == "auto":
+        return read_hs_dest()
+    return raw
 
 
 def resolve_dest(dest: str | None) -> Path:
-    raw = (dest or "").strip() or DEFAULT_DEST
-    return Path(os.path.expanduser(raw)).resolve()
+    return Path(os.path.expanduser(resolve_dest_raw(dest))).resolve()
 
 
 def display_dest(dest: str | None) -> str:
-    raw = (dest or "").strip() or DEFAULT_DEST
+    raw = resolve_dest_raw(dest)
     expanded = os.path.expanduser(raw)
     home = os.path.expanduser("~")
     if expanded == home:
@@ -88,12 +126,41 @@ def save_state(state_path: Path, state: dict[str, Any]) -> None:
                 pass
 
 
+def inspect_dest_date_dirs(dest: Path) -> tuple[dict[str, Path], int]:
+    """Return existing date_str -> folder map and highest numeric _N suffix."""
+    date_dirs: dict[str, Path] = {}
+    max_index = 0
+    if not dest.is_dir():
+        return date_dirs, max_index
+    try:
+        entries = sorted(dest.iterdir(), key=lambda p: p.name)
+    except OSError:
+        return date_dirs, max_index
+    for entry in entries:
+        if not entry.is_dir() or entry.name.startswith("."):
+            continue
+        match = DATE_DIR_RE.match(entry.name)
+        if not match:
+            continue
+        date_str = match.group(1)
+        idx_str = match.group(2)
+        if idx_str is not None:
+            idx = int(idx_str)
+            if idx > max_index:
+                max_index = idx
+            date_dirs[date_str] = entry
+        elif date_str not in date_dirs:
+            date_dirs[date_str] = entry
+    return date_dirs, max_index
+
+
 def scan_media(volume: Path, dest: Path, state: dict[str, Any]) -> tuple[list[dict[str, Any]], int]:
     dcim = volume / "DCIM"
     if not dcim.is_dir():
         return [], 0
 
     imported = state.get("imported", {})
+    existing_date_dirs, _ = inspect_dest_date_dirs(dest)
     pending: list[dict[str, Any]] = []
     skipped = 0
 
@@ -115,13 +182,15 @@ def scan_media(volume: Path, dest: Path, state: dict[str, Any]) -> tuple[list[di
             size = st.st_size
             date_str = extract_date(name, st.st_mtime)
             fp = make_fingerprint(name, size, date_str)
-            existing = dest / date_str / name
             already_on_dest = False
-            try:
-                if existing.is_file() and existing.stat().st_size == size:
-                    already_on_dest = True
-            except OSError:
-                pass
+            existing_dir = existing_date_dirs.get(date_str)
+            if existing_dir is not None:
+                candidate = existing_dir / name
+                try:
+                    if candidate.is_file() and candidate.stat().st_size == size:
+                        already_on_dest = True
+                except OSError:
+                    pass
             if fp in imported or already_on_dest:
                 skipped += 1
                 continue
@@ -144,28 +213,150 @@ def is_subpath(child: Path, parent: Path) -> bool:
         return False
 
 
-def choose_target_path(day_dir: Path, name: str, size: int) -> Path | None:
-    candidate = day_dir / name
-    if not candidate.exists():
-        return candidate
-    try:
-        if candidate.is_file() and candidate.stat().st_size == size:
-            return None
-    except OSError:
-        pass
-    stem = Path(name).stem
-    suffix = Path(name).suffix
-    index = 1
-    while True:
-        alt = day_dir / f"{stem}_{index}{suffix}"
-        if not alt.exists():
-            return alt
+def plan_day_dirs(dest: Path, pending: list[dict[str, Any]]) -> dict[str, Path]:
+    existing_date_dirs, max_index = inspect_dest_date_dirs(dest)
+    planned: dict[str, Path] = {}
+    for date_str in sorted({item["date"] for item in pending}):
+        if date_str in existing_date_dirs:
+            planned[date_str] = existing_date_dirs[date_str]
+        else:
+            max_index += 1
+            planned[date_str] = dest / f"{date_str}_{max_index}"
+    return planned
+
+
+def copy_group_direct(
+    day_dir: Path,
+    items: list[dict[str, Any]],
+    state: dict[str, Any],
+    state_path: Path,
+) -> tuple[int, int, int, list[str]]:
+    copied = 0
+    copied_bytes = 0
+    skipped = 0
+    errors: list[str] = []
+
+    day_dir.mkdir(parents=True, exist_ok=True)
+    for item in items:
+        src: Path = item["src"]
+        name: str = item["name"]
+        size: int = item["size"]
+        fp: str = item["fingerprint"]
+        target = day_dir / name
+        if target.exists():
+            try:
+                if target.is_file() and target.stat().st_size == size:
+                    skipped += 1
+                    state["imported"][fp] = {
+                        "at": datetime.datetime.now().isoformat(timespec="seconds"),
+                        "rel": f"{day_dir.name}/{name}",
+                    }
+                    save_state(state_path, state)
+                    continue
+            except OSError:
+                pass
+            errors.append(f"{name}: 目标目录已存在同名但大小不同的文件，已跳过")
+            continue
+
+        tmp_path = day_dir / f".{name}.part.{os.getpid()}"
         try:
-            if alt.is_file() and alt.stat().st_size == size:
-                return None
+            shutil.copy2(src, tmp_path)
+            if tmp_path.stat().st_size != size:
+                raise OSError(f"文件大小校验不一致: {name}")
+            os.replace(tmp_path, target)
+            tmp_path = None
+            copied += 1
+            copied_bytes += size
+            state["imported"][fp] = {
+                "at": datetime.datetime.now().isoformat(timespec="seconds"),
+                "rel": f"{day_dir.name}/{name}",
+            }
+            save_state(state_path, state)
+        except OSError as exc:
+            errors.append(f"{name}: {exc}")
+        finally:
+            if tmp_path is not None and tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
+
+    return copied, copied_bytes, skipped, errors
+
+
+def copy_group_finder(
+    day_dir: Path,
+    items: list[dict[str, Any]],
+    state: dict[str, Any],
+    state_path: Path,
+) -> tuple[int, int, int, list[str], bool]:
+    copied = 0
+    copied_bytes = 0
+    skipped = 0
+    errors: list[str] = []
+    canceled = False
+
+    day_dir.mkdir(parents=True, exist_ok=True)
+    to_copy: list[dict[str, Any]] = []
+    for item in items:
+        name: str = item["name"]
+        size: int = item["size"]
+        fp: str = item["fingerprint"]
+        target = day_dir / name
+        if target.exists():
+            try:
+                if target.is_file() and target.stat().st_size == size:
+                    skipped += 1
+                    state["imported"][fp] = {
+                        "at": datetime.datetime.now().isoformat(timespec="seconds"),
+                        "rel": f"{day_dir.name}/{name}",
+                    }
+                    save_state(state_path, state)
+                    continue
+            except OSError:
+                pass
+            errors.append(f"{name}: 目标目录已存在同名但大小不同的文件，已跳过")
+            continue
+        to_copy.append(item)
+
+    if not to_copy:
+        return copied, copied_bytes, skipped, errors, canceled
+
+    argv = [str(day_dir)] + [str(item["src"]) for item in to_copy]
+    proc = subprocess.run(
+        ["/usr/bin/osascript", "-e", FINDER_COPY_SCRIPT, *argv],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    stderr = (proc.stderr or "").strip()
+    if proc.returncode != 0:
+        if "-1743" in stderr or "Not authorized" in stderr:
+            errors.append("请在「系统设置 → 隐私与安全性 → 自动化」中允许控制访达（Finder）")
+        elif "-128" in stderr or "User canceled" in stderr:
+            canceled = True
+        else:
+            errors.append(stderr or "访达拷贝未完成")
+
+    for item in to_copy:
+        name = item["name"]
+        size = item["size"]
+        fp = item["fingerprint"]
+        target = day_dir / name
+        try:
+            if target.is_file() and target.stat().st_size == size:
+                copied += 1
+                copied_bytes += size
+                state["imported"][fp] = {
+                    "at": datetime.datetime.now().isoformat(timespec="seconds"),
+                    "rel": f"{day_dir.name}/{name}",
+                }
         except OSError:
             pass
-        index += 1
+
+    if copied > 0:
+        save_state(state_path, state)
+    return copied, copied_bytes, skipped, errors, canceled
 
 
 def cmd_status(volume: Path, dest_raw: str | None, state_path: Path) -> dict[str, Any]:
@@ -182,6 +373,7 @@ def cmd_status(volume: Path, dest_raw: str | None, state_path: Path) -> dict[str
             "pendingCount": 0,
             "pendingBytes": 0,
             "skippedCount": 0,
+            "importedCount": len(state.get("imported", {})),
             "lastSync": state.get("lastSync"),
         }
     pending, skipped = scan_media(volume, dest, state)
@@ -193,11 +385,19 @@ def cmd_status(volume: Path, dest_raw: str | None, state_path: Path) -> dict[str
         "pendingCount": len(pending),
         "pendingBytes": sum(item["size"] for item in pending),
         "skippedCount": skipped,
+        "importedCount": len(state.get("imported", {})),
         "lastSync": state.get("lastSync"),
     }
 
 
-def cmd_sync(volume: Path, dest_raw: str | None, state_path: Path) -> dict[str, Any]:
+def cmd_reset(volume: Path, dest_raw: str | None, state_path: Path) -> dict[str, Any]:
+    save_state(state_path, {"imported": {}, "lastSync": None})
+    payload = cmd_status(volume, dest_raw, state_path)
+    payload["reset"] = True
+    return payload
+
+
+def cmd_sync(volume: Path, dest_raw: str | None, state_path: Path, via: str) -> dict[str, Any]:
     dest = resolve_dest(dest_raw)
     state = load_state(state_path)
     dcim = volume / "DCIM"
@@ -207,6 +407,7 @@ def cmd_sync(volume: Path, dest_raw: str | None, state_path: Path) -> dict[str, 
             "mounted": False,
             "dest": display_dest(dest_raw),
             "error": "未检测到 Pocket 4 磁盘，请先插线并选择文件传输",
+            "importedCount": len(state.get("imported", {})),
             "lastSync": state.get("lastSync"),
         }
     if is_subpath(dest, volume):
@@ -215,54 +416,38 @@ def cmd_sync(volume: Path, dest_raw: str | None, state_path: Path) -> dict[str, 
             "mounted": True,
             "dest": display_dest(dest_raw),
             "error": "目标目录不能位于 Pocket 4 磁盘内",
+            "importedCount": len(state.get("imported", {})),
             "lastSync": state.get("lastSync"),
         }
 
     pending, skipped = scan_media(volume, dest, state)
+    planned_dirs = plan_day_dirs(dest, pending)
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for item in pending:
+        grouped.setdefault(item["date"], []).append(item)
+
     copied = 0
     copied_bytes = 0
     errors: list[str] = []
+    canceled = False
 
-    for item in pending:
-        src: Path = item["src"]
-        name: str = item["name"]
-        size: int = item["size"]
-        date_str: str = item["date"]
-        fp: str = item["fingerprint"]
-        day_dir = dest / date_str
-        tmp_path: Path | None = None
-        try:
-            day_dir.mkdir(parents=True, exist_ok=True)
-            target = choose_target_path(day_dir, name, size)
-            if target is None:
-                skipped += 1
-                state["imported"][fp] = {
-                    "at": datetime.datetime.now().isoformat(timespec="seconds"),
-                    "rel": f"{date_str}/{name}",
-                }
-                save_state(state_path, state)
-                continue
-            tmp_path = day_dir / f".{target.name}.part.{os.getpid()}"
-            shutil.copy2(src, tmp_path)
-            if tmp_path.stat().st_size != size:
-                raise OSError(f"文件大小校验不一致: {name}")
-            os.replace(tmp_path, target)
-            tmp_path = None
-            copied += 1
-            copied_bytes += size
-            state["imported"][fp] = {
-                "at": datetime.datetime.now().isoformat(timespec="seconds"),
-                "rel": f"{date_str}/{target.name}",
-            }
-            save_state(state_path, state)
-        except OSError as exc:
-            errors.append(f"{name}: {exc}")
-        finally:
-            if tmp_path is not None and tmp_path.exists():
-                try:
-                    tmp_path.unlink()
-                except OSError:
-                    pass
+    for date_str in sorted(grouped.keys()):
+        day_dir = planned_dirs[date_str]
+        if via == "finder":
+            c, b, s, errs, was_canceled = copy_group_finder(day_dir, grouped[date_str], state, state_path)
+            copied += c
+            copied_bytes += b
+            skipped += s
+            errors.extend(errs)
+            if was_canceled:
+                canceled = True
+                break
+        else:
+            c, b, s, errs = copy_group_direct(day_dir, grouped[date_str], state, state_path)
+            copied += c
+            copied_bytes += b
+            skipped += s
+            errors.extend(errs)
 
     last_sync = {
         "at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -271,43 +456,49 @@ def cmd_sync(volume: Path, dest_raw: str | None, state_path: Path) -> dict[str, 
         "bytes": copied_bytes,
         "dest": display_dest(dest_raw),
     }
-    if not errors or copied > 0:
+    if (not errors and not canceled) or copied > 0:
         state["lastSync"] = last_sync
         save_state(state_path, state)
 
     remaining_pending, remaining_skipped = scan_media(volume, dest, state)
     result: dict[str, Any] = {
-        "ok": len(errors) == 0,
+        "ok": len(errors) == 0 and not canceled,
+        "canceled": canceled,
         "mounted": True,
         "volume": str(volume),
         "dest": display_dest(dest_raw),
         "copied": copied,
         "copiedBytes": copied_bytes,
+        "folders": [planned_dirs[d].name for d in sorted(grouped.keys())],
         "totalCount": len(remaining_pending) + remaining_skipped,
         "pendingCount": len(remaining_pending),
         "pendingBytes": sum(item["size"] for item in remaining_pending),
         "skippedCount": remaining_skipped,
+        "importedCount": len(state.get("imported", {})),
         "lastSync": state.get("lastSync"),
     }
     if errors:
-        result["error"] = "部分文件同步失败：" + "; ".join(errors[:2])
+        result["error"] = "；".join(errors[:2])
     return result
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Pocket 4 incremental media importer")
-    parser.add_argument("action", choices=("status", "sync"))
+    parser.add_argument("action", choices=("status", "sync", "reset"))
     parser.add_argument("--volume", default=DEFAULT_VOLUME)
-    parser.add_argument("--dest", default=DEFAULT_DEST)
+    parser.add_argument("--dest", default="auto")
     parser.add_argument("--state", required=True)
+    parser.add_argument("--via", choices=("finder", "direct"), default="finder")
     args = parser.parse_args(argv)
 
     volume = Path(args.volume)
     state_path = Path(os.path.expanduser(args.state))
     if args.action == "status":
         payload = cmd_status(volume, args.dest, state_path)
+    elif args.action == "reset":
+        payload = cmd_reset(volume, args.dest, state_path)
     else:
-        payload = cmd_sync(volume, args.dest, state_path)
+        payload = cmd_sync(volume, args.dest, state_path, args.via)
     print(json.dumps(payload, ensure_ascii=False))
     return 0 if payload.get("ok", True) else 1
 

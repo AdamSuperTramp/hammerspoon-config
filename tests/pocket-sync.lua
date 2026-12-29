@@ -34,19 +34,20 @@ assert(p.save(v) and stored.pocketSync == false and stored.pocketDest == nil)
 local miniPrefs = loadPrefs({profile = "mac-mini"})
 assert(miniPrefs.values.pocketSync == nil and miniPrefs.values.pocketDest == nil)
 
--- 2. Module watcher lifecycle and helpers
+-- 2. Module watcher lifecycle, native notification & helpers
 local mod = dofile(root .. "/modules/pocket-sync.lua")
 assert(mod.formatBytes(512) == "512 B")
 assert(mod.formatBytes(2048) == "2 KB")
 assert(mod.formatBytes(21879984) == "20.9 MB")
 
-local watcherStarted, watcherStopped = 0, 0
-local timerCalled = false
+local watcherStarted, watcherStopped, noticeSent = 0, 0, 0
+local timerCalled, noticeAttrs = false, nil
 local fakeHs = {
     fs = {
         volume = {
             didMount = "didMount",
-            new = function(cb)
+            didUnmount = "didUnmount",
+            new = function()
                 return {
                     start = function() watcherStarted = watcherStarted + 1 end,
                     stop = function() watcherStopped = watcherStopped + 1 end,
@@ -55,8 +56,18 @@ local fakeHs = {
         },
         attributes = function() return nil end,
     },
+    notify = {
+        activationTypes = {actionButtonClicked = 2, contentsClicked = 1},
+        new = function(_, attrs)
+            noticeAttrs = attrs
+            return {
+                send = function() noticeSent = noticeSent + 1 end,
+                withdraw = function() end,
+            }
+        end,
+    },
     timer = {
-        doAfter = function(_, fn)
+        doAfter = function()
             timerCalled = true
             return {stop = function() end}
         end,
@@ -71,46 +82,64 @@ ctrl._handleVolume("didMount", {path = "/Volumes/OtherDrive"})
 assert(not timerCalled)
 ctrl._handleVolume("didMount", {path = "/Volumes/Pocket4"})
 assert(timerCalled)
+ctrl._promptMount({mounted = true, pendingCount = 3, pendingBytes = 1048576})
+assert(noticeSent == 1 and noticeAttrs.hasActionButton == true and noticeAttrs.actionButtonTitle == "立即同步")
 ctrl.setEnabled(false)
 assert(not ctrl.watching() and watcherStopped == 1)
 ctrl.stop()
 
--- 3. End-to-end Python sync.py test in isolated temp dirs (fictional files)
+-- 3. End-to-end Python sync.py test (YYYY-MM-DD_N numbering, original filenames, incremental reuse & reset)
 local tmp = string.format("/tmp/hs-pocket-test-%d", os.time())
 local cmd = string.format([[
 set -euo pipefail
 rm -rf %q
 mkdir -p %q/vol/DCIM/DJI_001 %q/vol/DCIM/DJI_002 %q/dest
-printf 'video-data-1' > %q/vol/DCIM/DJI_001/DJI_20261230002028_0001_D.MP4
-printf 'low-res-proxy' > %q/vol/DCIM/DJI_001/DJI_20261230002028_0001_D.LRF
-printf 'subtitle-meta' > %q/vol/DCIM/DJI_001/DJI_20261230002028_0001_D.SRT
-printf 'photo-data-2' > %q/vol/DCIM/DJI_002/DJI_20261231101500_0002_D.JPG
-printf 'hidden' > %q/vol/DCIM/DJI_001/._DJI_20261230002028_0001_D.MP4
+printf 'video-day1' > %q/vol/DCIM/DJI_001/DJI_20261229090000_0001_D.MP4
+printf 'low-res-proxy' > %q/vol/DCIM/DJI_001/DJI_20261229090000_0001_D.LRF
+printf 'subtitle-meta' > %q/vol/DCIM/DJI_001/DJI_20261229090000_0001_D.SRT
+printf 'photo-day2' > %q/vol/DCIM/DJI_002/DJI_20261230101500_0002_D.JPG
+printf 'hidden' > %q/vol/DCIM/DJI_001/._DJI_20261229090000_0001_D.MP4
+
 /opt/homebrew/bin/python3 -B %q/tools/pocket/sync.py status --volume %q/vol --dest %q/dest --state %q/state.json > %q/s1.json
-/opt/homebrew/bin/python3 -B %q/tools/pocket/sync.py sync --volume %q/vol --dest %q/dest --state %q/state.json > %q/y1.json
-rm -f %q/dest/2026-12-30/DJI_20261230002028_0001_D.MP4
-/opt/homebrew/bin/python3 -B %q/tools/pocket/sync.py status --volume %q/vol --dest %q/dest --state %q/state.json > %q/s2.json
+/opt/homebrew/bin/python3 -B %q/tools/pocket/sync.py sync --via direct --volume %q/vol --dest %q/dest --state %q/state.json > %q/y1.json
+
+# Delete one file from dest; ledger must still skip it
+rm -f %q/dest/2026-12-29_1/DJI_20261229090000_0001_D.MP4
+# Add a second file on existing date 2026-12-30 and a new file on new date 2026-12-31
+printf 'video-day2-b' > %q/vol/DCIM/DJI_002/DJI_20261230201500_0003_D.MP4
+printf 'video-day3' > %q/vol/DCIM/DJI_002/DJI_20261231080000_0004_D.MP4
+/opt/homebrew/bin/python3 -B %q/tools/pocket/sync.py sync --via direct --volume %q/vol --dest %q/dest --state %q/state.json > %q/y2.json
+/opt/homebrew/bin/python3 -B %q/tools/pocket/sync.py reset --volume %q/vol --dest %q/dest --state %q/state.json > %q/r1.json
+
 /opt/homebrew/bin/python3 -B -c '
 import json, pathlib
 tmp = pathlib.Path(%q)
 s1 = json.loads((tmp / "s1.json").read_text())
 y1 = json.loads((tmp / "y1.json").read_text())
-s2 = json.loads((tmp / "s2.json").read_text())
-assert s1["mounted"] and s1["pendingCount"] == 2 and s1["totalCount"] == 2, s1
-assert y1["ok"] and y1["copied"] == 2 and y1["pendingCount"] == 0, y1
-assert (tmp / "dest/2026-12-31/DJI_20261231101500_0002_D.JPG").is_file()
-assert not (tmp / "dest/2026-12-30/DJI_20261230002028_0001_D.LRF").exists()
-assert not (tmp / "dest/2026-12-30/DJI_20261230002028_0001_D.SRT").exists()
-assert s2["pendingCount"] == 0 and s2["skippedCount"] == 2, s2
+y2 = json.loads((tmp / "y2.json").read_text())
+r1 = json.loads((tmp / "r1.json").read_text())
+assert s1["mounted"] and s1["pendingCount"] == 2, s1
+assert y1["ok"] and y1["copied"] == 2 and y1["folders"] == ["2026-12-29_1", "2026-12-30_2"], y1
+assert (tmp / "dest/2026-12-30_2/DJI_20261230101500_0002_D.JPG").is_file()
+assert not (tmp / "dest/2026-12-29_1/DJI_20261229090000_0001_D.LRF").exists()
+assert not (tmp / "dest/2026-12-29_1/DJI_20261229090000_0001_D.SRT").exists()
+# Existing 2026-12-30_2 reused, new 2026-12-31 gets _3, deleted day1 file NOT re-copied
+assert y2["ok"] and y2["copied"] == 2 and y2["folders"] == ["2026-12-30_2", "2026-12-31_3"], y2
+assert (tmp / "dest/2026-12-30_2/DJI_20261230201500_0003_D.MP4").is_file()
+assert (tmp / "dest/2026-12-31_3/DJI_20261231080000_0004_D.MP4").is_file()
+assert not (tmp / "dest/2026-12-29_1/DJI_20261229090000_0001_D.MP4").exists()
+# After reset, only the deleted day1 file becomes pending (others still exist on dest)
+assert r1["reset"] is True and r1["importedCount"] == 0 and r1["pendingCount"] == 1, r1
 '
 rm -rf %q
 ]], tmp, tmp, tmp, tmp, tmp, tmp, tmp, tmp, tmp,
     root, tmp, tmp, tmp, tmp,
     root, tmp, tmp, tmp, tmp,
-    tmp,
+    tmp, tmp, tmp,
+    root, tmp, tmp, tmp, tmp,
     root, tmp, tmp, tmp, tmp,
     tmp, tmp)
 local out, ok = hs.execute(cmd)
 assert(ok, "python sync test failed: " .. tostring(out))
 
-return "PASS pocket sync settings, watcher lifecycle and incremental date-grouped import"
+return "PASS pocket sync settings, native notice, YYYY-MM-DD_N folders and reset"

@@ -375,12 +375,13 @@ function pocketCard(f,info){
  const dest=v.pocketDest||pocket.dest||'~/Movies/Pocket'
  const last=pocket.lastSync?`<p>上次同步：${esc(pocket.lastSync.at)} · 新增 ${pocket.lastSync.copied||0} 个</p>`:''
  const canSync=pocket.mounted&&!pocket.busy
+ const canReset=(pocket.importedCount||0)>0&&!pocket.busy
  const syncLabel=pocket.busy==='sync'?'同步中…':(pocket.pendingCount>0?'立即同步（'+pocket.pendingCount+'）':'立即同步')
  return `<article id="feature-pocketSync"><div class="row"><div class="featureTitle"><b>${f.name}</b>${info}</div><div class="right">${reset}${toggle(f.id,f.name)}</div></div>`+
  `<p>${f.desc}</p>`+(pocket.error?`<p class="warn">${esc(pocket.error)}</p>`:'')+
  (v.pocketSync?`<div class="row param">当前状态<div class="right">${pocketStatus()}${button('status','刷新',!!pocket.busy)}</div></div>`+
  `<div class="row param">目标文件夹<div class="right"><span title="${esc(dest)}">${esc(dest)}</span>${button('choose','选择目录',!!pocket.busy)}</div></div>`+
- last+`<div class="row param"><div class="right">${button('open','打开目录')}${button('sync',syncLabel,!canSync)}</div></div>`:'')+'</article>'
+ last+`<div class="row param"><div class="right">${button('reset','重置记录',!canReset)}${button('open','打开目录')}${button('sync',syncLabel,!canSync)}</div></div>`:'')+'</article>'
 }
 function toggle(k,name){
   if(k==='miniFiles')return fileSwitch()
@@ -407,7 +408,7 @@ function features(){
   if(model.mini)return common
   const source=['USB-C','HDMI 1','HDMI 2','电视桌面'].map((n,i)=>[n,'⌃ '+(v.firstKey+i)])
   return [...common,
-    [2,'pocketSync','Pocket 4 导入','插线挂载 Pocket 4 时按拍摄日期增量同步视频和照片，自动跳过低清文件。',pocketStatus(),[],['pocketDest']],
+    [2,'pocketSync','Pocket 4 导入','插线挂载 Pocket 4 时发送系统通知，按日期建文件夹增量同步视频和照片。',pocketStatus(),[],['pocketDest']],
     [2,'miniFiles','Mac mini 文件访问','从访达打开 Mac mini 主目录，自动选择时优先使用家庭局域网。',fileStatus()],
     [4,'sources','输入源切换','通过 USB 切换信号源或返回米家桌面，并通知 Mac 看板刷新。',gate||ready,source,['firstKey']],
     [4,'lockSpeaker','锁屏联动','Air 锁屏后等屏幕熄灭，再让 USB-C 显示器进入音箱模式，解锁时恢复。',!s.wake||!s.cable?bad('未加载'):!s.usb?state('等待 USB'):ready],
@@ -467,7 +468,7 @@ function miniShortcuts(){
 const key=text=>`<kbd>${text}</kbd>`
 
 const hints={
- pocketSync:['Pocket 4 大疆 DJI 相机 导出 导卡 同步 增量 LRF 视频 照片 SD 日期','挂载 /Volumes/Pocket4 后自动弹窗确认；仅同步视频和照片（自动跳过 .LRF / .SRT），按拍摄日期归档到 YYYY-MM-DD 子目录，不删除相机卡文件。'],
+ pocketSync:['Pocket 4 大疆 DJI 相机 导出 导卡 同步 增量 LRF 视频 照片 SD 日期','挂载 /Volumes/Pocket4 后发送系统通知（点通知或「立即同步」直接通过访达拷贝并显示系统进度条）；仅同步视频和照片（自动跳过 .LRF / .SRT），保留原文件名并按 YYYY-MM-DD_N 建目录，不删除相机卡文件。'],
  miniFiles:['Finder SMB 共享 网络盘 挂载 星空组网 局域网 个人收藏 修复入口 重新连接','关闭仅暂停新连接，保留现有会话和收藏。重新连接前请先保存并关闭远程文件。修复入口会重新添加收藏。'],
  ocr:['OCR识别 截图 截屏 识字 复制 文字提取','按 Esc 可取消框选。首次使用需允许 Hammerspoon 录制屏幕。'],
  mouseFix:['鼠标 中键 侧键 Command Option Control Shift 修饰键 录入 自定义 按键 双击 长按 鼠标滚轮 滚轮速度 精细 原生 Mac 慢 中 快 横向 缩放','参考 Mac Mouse Fix 3.0.8：原生 Mac 保留系统加速（仍支持反转与 Shift 横向）；慢 / 中 / 快使用贝塞尔加速曲线（最高 4 / 6 / 8 行）与 3 格滚动平均，开启精细模式后慢滑起点固定 1 行，以上均实时生效。触控板保留连续滑动，mini 按发送端速度还原 UU 滚轮。自定义可录入单键、组合键或左右修饰键。仅绑定单击时，纯修饰键随按随放，其他情况点按一次。长按 250 毫秒，仅设置双击时等待 260 毫秒。全局缩放需要应用支持双指缩放。'],
@@ -700,7 +701,9 @@ function updateStatus(status){
    const result=status.pocket
    pocket=result.error?{...pocket,busy:false,error:result.error}:{...result,busy:false}
    render()
-   if(result.copied>0)notify('已同步 '+result.copied+' 个文件')
+   if(result.reset)notify('已清空同步记录')
+   else if(result.canceled)notify('已取消同步')
+   else if(result.copied>0)notify('已同步 '+result.copied+' 个文件')
    else if(result.ok&&result.copied===0)notify('已是最新，无需同步')
    if(closing)save()
    return
