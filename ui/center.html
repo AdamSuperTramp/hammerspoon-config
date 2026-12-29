@@ -361,7 +361,7 @@ function pocketStatus(){
  if(pocket.error)return bad('请检查')
  if(!pocket.mounted)return state('等待连接')
  if((pocket.pendingCount||0)>0)return ok('有 '+pocket.pendingCount+' 个新文件 · '+pocketBytes(pocket.pendingBytes))
- return ok('已是最新')
+ return ok('暂无新素材')
 }
 function pocketRequest(operation){
  if(pocket.busy&&operation!=='open')return
@@ -704,7 +704,7 @@ function updateStatus(status){
    if(result.reset)notify('已清空同步记录')
    else if(result.canceled)notify('已取消同步')
    else if(result.copied>0)notify('已同步 '+result.copied+' 个文件')
-   else if(result.ok&&result.copied===0)notify('已是最新，无需同步')
+   else if(result.ok&&result.copied===0)notify('暂无新素材，无需同步')
    if(closing)save()
    return
  }

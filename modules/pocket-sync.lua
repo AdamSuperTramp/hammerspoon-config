@@ -124,7 +124,7 @@ function M.start(hs, root, config, onUpdate)
                 notifyUser("Pocket 4 同步完成",
                     string.format("已同步 %d 个文件（%s）到 %s", result.copied, formatBytes(result.copiedBytes), result.dest or currentDest()))
             else
-                notifyUser("Pocket 4 已是最新", "没有需要新增同步的视频或照片")
+                notifyUser("Pocket 4 暂无新素材", "没有需要新增同步的视频或照片")
             end
             if onUpdate then pcall(onUpdate, result) end
             if cb then cb(result) end
