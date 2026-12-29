@@ -21,7 +21,7 @@ local options = {
     mouseSpeed={0,1,2,3},
     finderModifier={"ctrl","alt"}, finderStep={4,8,12,16,20,24}, ocrKey={"A","R","T","X","Z"},
     duration={0.8,1.5,2,3}, firstKey={1,5}, brightnessStep={5,10,15,20}, volumeStep={1,2,3,5,10},
-    pocketAutoEject={0,30,60,180,300},
+    pocketAutoEject={0,1,30,60,180,300},
 }
 if config.profile == "mac-mini" then
     -- The mini profile owns its existing LAN controls and wake behaviour.
