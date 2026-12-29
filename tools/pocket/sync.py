@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 ALLOWED_EXTENSIONS = {".mp4", ".mov", ".jpg", ".jpeg", ".dng"}
+SIDECAR_EXTENSIONS = {".lrf", ".srt"}
 DEFAULT_VOLUME = "/Volumes/Pocket4"
 DEFAULT_DEST = "~/Movies/Pocket"
 DJI_DATE_RE = re.compile(r"DJI_(\d{4})(\d{2})(\d{2})\d{6}", re.IGNORECASE)
@@ -211,6 +212,128 @@ def scan_media(volume: Path, dest: Path, state: dict[str, Any]) -> tuple[list[di
     return pending, skipped
 
 
+def scan_cleanable(volume: Path, dest: Path, state: dict[str, Any]) -> tuple[list[dict[str, Any]], int]:
+    """Find media on <volume>/DCIM that are BOTH in the ledger AND verified on Mac dest."""
+    dcim = volume / "DCIM"
+    if not dcim.is_dir():
+        return [], 0
+
+    imported = state.get("imported", {})
+    existing_date_dirs, _ = inspect_dest_date_dirs(dest)
+    cleanable: list[dict[str, Any]] = []
+    total_bytes = 0
+
+    for root, dirs, files in os.walk(dcim):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        root_path = Path(root)
+        by_stem: dict[str, list[Path]] = {}
+        for name in files:
+            if name.startswith("."):
+                continue
+            p = root_path / name
+            if p.suffix.lower() in SIDECAR_EXTENSIONS:
+                by_stem.setdefault(p.stem.lower(), []).append(p)
+
+        for name in sorted(files):
+            if name.startswith("."):
+                continue
+            src = root_path / name
+            if src.suffix.lower() not in ALLOWED_EXTENSIONS:
+                continue
+            try:
+                st = src.stat()
+            except OSError:
+                continue
+            if not src.is_file():
+                continue
+            size = st.st_size
+            date_str = extract_date(name, st.st_mtime)
+            fp = make_fingerprint(name, size, date_str)
+            if fp not in imported:
+                continue
+
+            # Double-check: the synced copy MUST actually exist on Mac dest with exact size.
+            verified_on_mac = False
+            rel = imported.get(fp, {}).get("rel") if isinstance(imported.get(fp), dict) else None
+            candidates: list[Path] = []
+            if isinstance(rel, str) and rel:
+                candidates.append(dest / rel)
+            existing_dir = existing_date_dirs.get(date_str)
+            if existing_dir is not None:
+                candidates.append(existing_dir / name)
+            for cand in candidates:
+                try:
+                    if cand.is_file() and cand.stat().st_size == size:
+                        verified_on_mac = True
+                        break
+                except OSError:
+                    continue
+            if not verified_on_mac:
+                continue
+
+            sidecars: list[Path] = []
+            sidecar_bytes = 0
+            for sc in sorted(by_stem.get(src.stem.lower(), [])):
+                try:
+                    if sc.is_file():
+                        sidecars.append(sc)
+                        sidecar_bytes += sc.stat().st_size
+                except OSError:
+                    continue
+
+            cleanable.append({
+                "src": src,
+                "name": name,
+                "size": size,
+                "sidecars": sidecars,
+                "sidecarBytes": sidecar_bytes,
+            })
+            total_bytes += size + sidecar_bytes
+
+    return cleanable, total_bytes
+
+
+def safe_unlink_within(path: Path, allowed_root: Path) -> bool:
+    """Strictly refuse to delete anything outside allowed_root (never touches Mac dest)."""
+    resolved_root = allowed_root.resolve()
+    resolved_path = path.resolve()
+    if resolved_path == resolved_root or not is_subpath(resolved_path, resolved_root):
+        return False
+    if resolved_path.is_file() or resolved_path.is_symlink():
+        resolved_path.unlink()
+        return True
+    return False
+
+
+def clear_volume_trashes(volume: Path) -> int:
+    """Reclaim space trapped in <volume>/.Trashes without touching anything outside volume."""
+    trashes = volume / ".Trashes"
+    if not trashes.is_dir():
+        return 0
+    freed = 0
+    resolved_trashes = trashes.resolve()
+    for root, dirs, files in os.walk(trashes, topdown=False):
+        root_path = Path(root)
+        for name in files:
+            p = root_path / name
+            try:
+                if not is_subpath(p, resolved_trashes):
+                    continue
+                size = p.stat().st_size if p.is_file() and not p.is_symlink() else 0
+                p.unlink()
+                freed += size
+            except OSError:
+                pass
+        for name in dirs:
+            d = root_path / name
+            try:
+                if d.resolve() != resolved_trashes and is_subpath(d, resolved_trashes):
+                    d.rmdir()
+            except OSError:
+                pass
+    return freed
+
+
 def is_subpath(child: Path, parent: Path) -> bool:
     try:
         child.resolve().relative_to(parent.resolve())
@@ -381,10 +504,13 @@ def cmd_status(volume: Path, dest_raw: str | None, state_path: Path) -> dict[str
             "pendingCount": 0,
             "pendingBytes": 0,
             "skippedCount": 0,
+            "cleanableCount": 0,
+            "cleanableBytes": 0,
             "importedCount": len(state.get("imported", {})),
             "lastSync": state.get("lastSync"),
         }
     pending, skipped = scan_media(volume, dest, state)
+    cleanable, cleanable_bytes = scan_cleanable(volume, dest, state)
     return {
         "mounted": True,
         "volume": str(volume),
@@ -393,9 +519,73 @@ def cmd_status(volume: Path, dest_raw: str | None, state_path: Path) -> dict[str
         "pendingCount": len(pending),
         "pendingBytes": sum(item["size"] for item in pending),
         "skippedCount": skipped,
+        "cleanableCount": len(cleanable),
+        "cleanableBytes": cleanable_bytes,
         "importedCount": len(state.get("imported", {})),
         "lastSync": state.get("lastSync"),
     }
+
+
+def cmd_clean(volume: Path, dest_raw: str | None, state_path: Path) -> dict[str, Any]:
+    dest = resolve_dest(dest_raw)
+    state = load_state(state_path)
+    dcim = volume / "DCIM"
+    if not (volume.is_dir() and dcim.is_dir()):
+        return {
+            "ok": False,
+            "mounted": False,
+            "dest": display_dest(dest_raw),
+            "error": "未检测到 Pocket 4 磁盘，请先插线并选择文件传输",
+            "lastSync": state.get("lastSync"),
+        }
+    if is_subpath(dest, volume) or is_subpath(volume, dest):
+        return {
+            "ok": False,
+            "mounted": True,
+            "dest": display_dest(dest_raw),
+            "error": "目标目录与 Pocket 4 路径重叠，已中止清理",
+            "lastSync": state.get("lastSync"),
+        }
+
+    cleanable, _ = scan_cleanable(volume, dest, state)
+    deleted_media = 0
+    deleted_sidecars = 0
+    freed_bytes = 0
+    errors: list[str] = []
+
+    for item in cleanable:
+        src: Path = item["src"]
+        size: int = item["size"]
+        try:
+            if safe_unlink_within(src, dcim):
+                deleted_media += 1
+                freed_bytes += size
+                for sc in item["sidecars"]:
+                    try:
+                        sc_size = sc.stat().st_size if sc.is_file() else 0
+                        if safe_unlink_within(sc, dcim):
+                            deleted_sidecars += 1
+                            freed_bytes += sc_size
+                    except OSError as exc:
+                        errors.append(f"{sc.name}: {exc}")
+        except OSError as exc:
+            errors.append(f"{item['name']}: {exc}")
+
+    trashes_freed = clear_volume_trashes(volume)
+    freed_bytes += trashes_freed
+
+    status_after = cmd_status(volume, dest_raw, state_path)
+    status_after.update({
+        "ok": len(errors) == 0,
+        "cleaned": True,
+        "deletedMedia": deleted_media,
+        "deletedSidecars": deleted_sidecars,
+        "trashesFreedBytes": trashes_freed,
+        "freedBytes": freed_bytes,
+    })
+    if errors:
+        status_after["error"] = "部分文件清理失败：" + "；".join(errors[:2])
+    return status_after
 
 
 def cmd_reset(volume: Path, dest_raw: str | None, state_path: Path) -> dict[str, Any]:
@@ -473,6 +663,7 @@ def cmd_sync(volume: Path, dest_raw: str | None, state_path: Path, via: str) -> 
         save_state(state_path, state)
 
     remaining_pending, remaining_skipped = scan_media(volume, dest, state)
+    cleanable, cleanable_bytes = scan_cleanable(volume, dest, state)
     result: dict[str, Any] = {
         "ok": len(errors) == 0 and not canceled,
         "canceled": canceled,
@@ -486,6 +677,8 @@ def cmd_sync(volume: Path, dest_raw: str | None, state_path: Path, via: str) -> 
         "pendingCount": len(remaining_pending),
         "pendingBytes": sum(item["size"] for item in remaining_pending),
         "skippedCount": remaining_skipped,
+        "cleanableCount": len(cleanable),
+        "cleanableBytes": cleanable_bytes,
         "importedCount": len(state.get("imported", {})),
         "lastSync": state.get("lastSync"),
     }
@@ -496,7 +689,7 @@ def cmd_sync(volume: Path, dest_raw: str | None, state_path: Path, via: str) -> 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Pocket 4 incremental media importer")
-    parser.add_argument("action", choices=("status", "sync", "reset"))
+    parser.add_argument("action", choices=("status", "sync", "reset", "clean"))
     parser.add_argument("--volume", default=DEFAULT_VOLUME)
     parser.add_argument("--dest", default="auto")
     parser.add_argument("--state", required=True)
@@ -509,6 +702,8 @@ def main(argv: list[str]) -> int:
         payload = cmd_status(volume, args.dest, state_path)
     elif args.action == "reset":
         payload = cmd_reset(volume, args.dest, state_path)
+    elif args.action == "clean":
+        payload = cmd_clean(volume, args.dest, state_path)
     else:
         payload = cmd_sync(volume, args.dest, state_path, args.via)
     print(json.dumps(payload, ensure_ascii=False))

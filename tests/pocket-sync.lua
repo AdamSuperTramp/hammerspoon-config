@@ -107,7 +107,14 @@ rm -f %q/dest/2026-12-29_1/DJI_20261229090000_0001_D.MP4
 # Add a second file on existing date 2026-12-30 and a new file on new date 2026-12-31
 printf 'video-day2-b' > %q/vol/DCIM/DJI_002/DJI_20261230201500_0003_D.MP4
 printf 'video-day3' > %q/vol/DCIM/DJI_002/DJI_20261231080000_0004_D.MP4
+# Test safe card cleanup BEFORE reset: deletes ONLY verified synced files + sidecars + .Trashes, never touches dest or MISC
+mkdir -p %q/vol/MISC %q/vol/.Trashes/501
+printf 'misc-keep' > %q/vol/MISC/keep.txt
+printf 'old-trash' > %q/vol/.Trashes/501/stale.mp4
 /opt/homebrew/bin/python3 -B %q/tools/pocket/sync.py sync --via direct --volume %q/vol --dest %q/dest --state %q/state.json > %q/y2.json
+# Delete day3 from Mac dest so it must NOT be deleted from card
+rm -f %q/dest/2026-12-31_3/DJI_20261231080000_0004_D.MP4
+/opt/homebrew/bin/python3 -B %q/tools/pocket/sync.py clean --volume %q/vol --dest %q/dest --state %q/state.json > %q/c1.json
 /opt/homebrew/bin/python3 -B %q/tools/pocket/sync.py reset --volume %q/vol --dest %q/dest --state %q/state.json > %q/r1.json
 
 /opt/homebrew/bin/python3 -B -c '
@@ -116,6 +123,7 @@ tmp = pathlib.Path(%q)
 s1 = json.loads((tmp / "s1.json").read_text())
 y1 = json.loads((tmp / "y1.json").read_text())
 y2 = json.loads((tmp / "y2.json").read_text())
+c1 = json.loads((tmp / "c1.json").read_text())
 r1 = json.loads((tmp / "r1.json").read_text())
 assert s1["mounted"] and s1["pendingCount"] == 2, s1
 assert y1["ok"] and y1["copied"] == 2 and y1["folders"] == ["2026-12-29_1", "2026-12-30_2"], y1
@@ -125,16 +133,29 @@ assert not (tmp / "dest/2026-12-29_1/DJI_20261229090000_0001_D.SRT").exists()
 # Existing 2026-12-30_2 reused, new 2026-12-31 gets _3, deleted day1 file NOT re-copied
 assert y2["ok"] and y2["copied"] == 2 and y2["folders"] == ["2026-12-30_2", "2026-12-31_3"], y2
 assert (tmp / "dest/2026-12-30_2/DJI_20261230201500_0003_D.MP4").is_file()
-assert (tmp / "dest/2026-12-31_3/DJI_20261231080000_0004_D.MP4").is_file()
 assert not (tmp / "dest/2026-12-29_1/DJI_20261229090000_0001_D.MP4").exists()
-# After reset, only the deleted day1 file becomes pending (others still exist on dest)
-assert r1["reset"] is True and r1["importedCount"] == 0 and r1["pendingCount"] == 1, r1
+# Only the 2 day2 files are BOTH in ledger AND still on Mac dest -> deleted from card; day1 & day3 (missing on Mac) MUST stay on card
+assert c1["ok"] and c1["cleaned"] and c1["deletedMedia"] == 2 and c1["trashesFreedBytes"] == len("old-trash"), c1
+assert (tmp / "vol/DCIM/DJI_001/DJI_20261229090000_0001_D.MP4").is_file()
+assert (tmp / "vol/DCIM/DJI_002/DJI_20261231080000_0004_D.MP4").is_file()
+assert not (tmp / "vol/DCIM/DJI_002/DJI_20261230101500_0002_D.JPG").exists()
+assert not (tmp / "vol/DCIM/DJI_002/DJI_20261230201500_0003_D.MP4").exists()
+assert (tmp / "vol/MISC/keep.txt").is_file()
+assert (tmp / "vol/DCIM/DJI_001").is_dir()
+assert (tmp / "dest/2026-12-30_2/DJI_20261230101500_0002_D.JPG").is_file()
+assert (tmp / "dest/2026-12-30_2/DJI_20261230201500_0003_D.MP4").is_file()
+assert not (tmp / "vol/.Trashes/501/stale.mp4").exists()
+# After reset, remaining 2 files on card (day1 & day3) become pending
+assert r1["reset"] is True and r1["importedCount"] == 0 and r1["pendingCount"] == 2, r1
 '
 rm -rf %q
 ]], tmp, tmp, tmp, tmp, tmp, tmp, tmp, tmp, tmp,
     root, tmp, tmp, tmp, tmp,
     root, tmp, tmp, tmp, tmp,
     tmp, tmp, tmp,
+    tmp, tmp, tmp, tmp,
+    root, tmp, tmp, tmp, tmp,
+    tmp,
     root, tmp, tmp, tmp, tmp,
     root, tmp, tmp, tmp, tmp,
     tmp, tmp)
