@@ -36,6 +36,7 @@ on run argv
         set end of srcItems to (POSIX file (item i of argv) as alias)
     end repeat
     tell application "Finder"
+        activate
         duplicate srcItems to destFolder
     end tell
 end run
