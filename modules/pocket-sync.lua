@@ -111,17 +111,21 @@ function M.start(hs, root, config, onUpdate)
         cancelAutoEject()
         local delay = tonumber(config.pocketAutoEject) or 0
         if delay <= 0 then return end
+        if delay <= 1 then
+            ejectVolume("同步完成已自动安全推出，可直接拔线")
+            return
+        end
         ejectTimer = hs.timer.doAfter(delay, function()
             ejectTimer = nil
             ejectVolume("同步完成已自动安全推出，可直接拔线")
         end)
     end
 
-    local function runPython(action, cb)
+    local function runPython(action, cb, via)
         local args = {"-B", script, action, "--volume", VOLUME_PATH, "--dest", currentDest(), "--state", stateFile}
         if action == "sync" then
             table.insert(args, "--via")
-            table.insert(args, "finder")
+            table.insert(args, via or "finder")
         end
         local task = hs.task.new(PYTHON, function(_, out)
             if action == "sync" then syncTask = nil else statusTask = nil end
@@ -157,7 +161,8 @@ function M.start(hs, root, config, onUpdate)
             if cb then cb({ok = false, busy = "sync", dest = currentDest(), error = "正在同步中，请稍候"}) end
             return
         end
-        runPython("sync", function(result)
+        notifyTrio("hsSyncStarted")
+        local started = runPython("sync", function(result)
             if result.error then
                 notifyUser("Pocket 4 同步异常", result.error)
             elseif result.canceled then
@@ -169,14 +174,20 @@ function M.start(hs, root, config, onUpdate)
             elseif (result.copied or 0) > 0 then
                 notifyUser("Pocket 4 同步完成",
                     string.format("已同步 %d 个文件（%s）到 %s", result.copied, formatBytes(result.copiedBytes), result.dest or currentDest()))
-                if (result.pendingCount or 0) == 0 then scheduleAutoEject() end
+                if (result.pendingCount or 0) == 0 then
+                    scheduleAutoEject()
+                end
             else
                 notifyUser("Pocket 4 暂无新素材", "没有需要新增同步的视频或照片")
             end
+            notifyTrio("hsSyncFinished")
             notifyTrio("pocketChanged")
             if onUpdate then pcall(onUpdate, result) end
             if cb then cb(result) end
-        end)
+        end, "finder")
+        if not started then
+            notifyTrio("hsSyncFinished")
+        end
     end
 
     local function reset(cb)
@@ -222,7 +233,6 @@ function M.start(hs, root, config, onUpdate)
     end
 
     local function handleVolume(event, info)
-        if not config.pocketSync then return end
         if event == hs.fs.volume.didUnmount and type(info) == "table" and info.path == VOLUME_PATH then
             cancelAutoEject()
             clearMountNotice()
@@ -235,7 +245,11 @@ function M.start(hs, root, config, onUpdate)
             status(function(result)
                 if onUpdate then pcall(onUpdate, result) end
                 if result.mounted and (result.pendingCount or 0) > 0 then
-                    promptMount(result)
+                    if config.pocketAutoCopy then
+                        sync()
+                    elseif config.pocketSync then
+                        promptMount(result)
+                    end
                 elseif allowRetry and not result.mounted then
                     debounceTimer = hs.timer.doAfter(0.15, function()
                         debounceTimer = nil
@@ -347,7 +361,8 @@ function M.start(hs, root, config, onUpdate)
         if chooseTask then pcall(function() chooseTask:terminate() end); chooseTask = nil end
     end
 
-    setEnabled(not not config.pocketSync)
+    -- Always watch mount/Trio events so auto-copy and auto-eject work even when connect alerts are off.
+    setEnabled(true)
 
     return {
         status = status,

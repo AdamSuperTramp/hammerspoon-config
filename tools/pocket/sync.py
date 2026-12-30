@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import fcntl
+import hashlib
 import json
 import os
 import plistlib
@@ -18,11 +20,13 @@ import re
 import shutil
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 ALLOWED_EXTENSIONS = {".mp4", ".mov", ".jpg", ".jpeg", ".dng"}
 SIDECAR_EXTENSIONS = {".lrf", ".srt"}
+SAMPLE_BYTES = 64 * 1024
 DEFAULT_VOLUME = "/Volumes/Pocket4"
 DEFAULT_DEST = "~/Movies/Pocket"
 DJI_DATE_RE = re.compile(r"DJI_(\d{4})(\d{2})(\d{2})\d{6}", re.IGNORECASE)
@@ -54,6 +58,7 @@ def read_hs_prefs() -> dict[str, Any]:
         "pocketSync": True,
         "pocketDest": DEFAULT_DEST,
         "pocketAutoEject": 60,
+        "pocketAutoCopy": False,
     }
     try:
         with HS_PLIST.open("rb") as fh:
@@ -68,6 +73,8 @@ def read_hs_prefs() -> dict[str, Any]:
             eject = prefs.get("pocketAutoEject")
             if isinstance(eject, int) and eject in {0, 1, 30, 60, 180, 300}:
                 result["pocketAutoEject"] = eject
+            if isinstance(prefs.get("pocketAutoCopy"), bool):
+                result["pocketAutoCopy"] = prefs["pocketAutoCopy"]
     except (OSError, plistlib.InvalidFileException, ValueError):
         pass
     return result
@@ -112,6 +119,69 @@ def extract_date(filename: str, mtime: float) -> str:
 
 def make_fingerprint(filename: str, size: int, date_str: str) -> str:
     return f"{filename}|{size}|{date_str}"
+
+
+def compute_sample_digest(path: Path, size: int) -> str | None:
+    """Compute a fast SHA-256 digest of file size + first 64 KB + last 64 KB."""
+    try:
+        h = hashlib.sha256()
+        h.update(f"{size}|".encode("ascii"))
+        with path.open("rb") as fh:
+            if size <= SAMPLE_BYTES * 2:
+                h.update(fh.read())
+            else:
+                h.update(fh.read(SAMPLE_BYTES))
+                fh.seek(size - SAMPLE_BYTES)
+                h.update(fh.read(SAMPLE_BYTES))
+        return h.hexdigest()[:32]
+    except OSError:
+        return None
+
+
+def state_lock_path(state_path: Path) -> Path:
+    return state_path.with_name(f"{state_path.name}.lock")
+
+
+@contextmanager
+def acquire_sync_lock(state_path: Path) -> Iterator[bool]:
+    """Non-blocking exclusive flock shared by Hammerspoon and Status Trio."""
+    lock_file = state_lock_path(state_path)
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(lock_file), os.O_CREAT | os.O_RDWR, 0o600)
+    locked = False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked = True
+        except BlockingIOError:
+            locked = False
+        yield locked
+    finally:
+        if locked:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+        os.close(fd)
+
+
+def is_sync_locked(state_path: Path) -> bool:
+    lock_file = state_lock_path(state_path)
+    if not lock_file.exists():
+        return False
+    try:
+        fd = os.open(str(lock_file), os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            return False
+        except BlockingIOError:
+            return True
+    finally:
+        os.close(fd)
 
 
 def load_state(state_path: Path) -> dict[str, Any]:
@@ -226,16 +296,27 @@ def scan_media(volume: Path, dest: Path, state: dict[str, Any]) -> tuple[list[di
     return pending, skipped
 
 
-def scan_cleanable(volume: Path, dest: Path, state: dict[str, Any]) -> tuple[list[dict[str, Any]], int]:
-    """Find media on <volume>/DCIM that are BOTH in the ledger AND verified on Mac dest."""
+def scan_cleanable(
+    volume: Path,
+    dest: Path,
+    state: dict[str, Any],
+    *,
+    verify_sample: bool = False,
+) -> tuple[list[dict[str, Any]], int, list[str]]:
+    """Find media on <volume>/DCIM that are BOTH in the ledger AND verified on Mac dest.
+
+    When verify_sample=True (used right before deletion), also checks head/tail 64 KB
+    SHA-256 digests between Pocket source, Mac copy, and the ledger record if present.
+    """
     dcim = volume / "DCIM"
     if not dcim.is_dir():
-        return [], 0
+        return [], 0, []
 
     imported = state.get("imported", {})
     existing_date_dirs, _ = inspect_dest_date_dirs(dest)
     cleanable: list[dict[str, Any]] = []
     total_bytes = 0
+    verify_failures: list[str] = []
 
     for root, dirs, files in os.walk(dcim):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
@@ -268,21 +349,45 @@ def scan_cleanable(volume: Path, dest: Path, state: dict[str, Any]) -> tuple[lis
 
             # Double-check: the synced copy MUST actually exist on Mac dest with exact size.
             verified_on_mac = False
-            rel = imported.get(fp, {}).get("rel") if isinstance(imported.get(fp), dict) else None
+            size_matched = False
+            imported_entry = imported.get(fp) if isinstance(imported.get(fp), dict) else {}
+            if imported_entry.get("size") not in (None, size):
+                continue
+            expected_sample = imported_entry.get("sample")
+            rel = imported_entry.get("rel")
             candidates: list[Path] = []
             if isinstance(rel, str) and rel:
                 candidates.append(dest / rel)
             existing_dir = existing_date_dirs.get(date_str)
             if existing_dir is not None:
-                candidates.append(existing_dir / name)
+                cand_fallback = existing_dir / name
+                if cand_fallback not in candidates:
+                    candidates.append(cand_fallback)
+            src_sample: str | None = None
             for cand in candidates:
                 try:
-                    if cand.is_file() and cand.stat().st_size == size:
-                        verified_on_mac = True
-                        break
+                    if not (cand.is_file() and cand.stat().st_size == size):
+                        continue
                 except OSError:
                     continue
+                size_matched = True
+                if not verify_sample:
+                    verified_on_mac = True
+                    break
+                if src_sample is None:
+                    src_sample = compute_sample_digest(src, size)
+                mac_sample = compute_sample_digest(cand, size)
+                if (
+                    src_sample is not None
+                    and mac_sample is not None
+                    and src_sample == mac_sample
+                    and (not isinstance(expected_sample, str) or not expected_sample or mac_sample == expected_sample)
+                ):
+                    verified_on_mac = True
+                    break
             if not verified_on_mac:
+                if verify_sample and size_matched:
+                    verify_failures.append(name)
                 continue
 
             sidecars: list[Path] = []
@@ -304,7 +409,7 @@ def scan_cleanable(volume: Path, dest: Path, state: dict[str, Any]) -> tuple[lis
             })
             total_bytes += size + sidecar_bytes
 
-    return cleanable, total_bytes
+    return cleanable, total_bytes, verify_failures
 
 
 def safe_unlink_within(path: Path, allowed_root: Path) -> bool:
@@ -389,9 +494,16 @@ def copy_group_direct(
         if target.exists():
             try:
                 if target.is_file() and target.stat().st_size == size:
+                    src_sample = compute_sample_digest(src, size)
+                    dst_sample = compute_sample_digest(target, size)
+                    if src_sample is None or dst_sample is None or src_sample != dst_sample:
+                        errors.append(f"{name}: 目标文件同名同大小但首尾指纹不一致，已跳过")
+                        continue
                     skipped += 1
                     state["imported"][fp] = {
                         "at": datetime.datetime.now().isoformat(timespec="seconds"),
+                        "size": size,
+                        "sample": src_sample,
                         "rel": f"{day_dir.name}/{name}",
                     }
                     save_state(state_path, state)
@@ -406,12 +518,18 @@ def copy_group_direct(
             shutil.copy2(src, tmp_path)
             if tmp_path.stat().st_size != size:
                 raise OSError(f"文件大小校验不一致: {name}")
+            src_sample = compute_sample_digest(src, size)
+            tmp_sample = compute_sample_digest(tmp_path, size)
+            if src_sample is None or tmp_sample is None or src_sample != tmp_sample:
+                raise OSError(f"首尾指纹校验不一致: {name}")
             os.replace(tmp_path, target)
             tmp_path = None
             copied += 1
             copied_bytes += size
             state["imported"][fp] = {
                 "at": datetime.datetime.now().isoformat(timespec="seconds"),
+                "size": size,
+                "sample": src_sample,
                 "rel": f"{day_dir.name}/{name}",
             }
             save_state(state_path, state)
@@ -451,9 +569,16 @@ def copy_group_finder(
         if target.exists():
             try:
                 if target.is_file() and target.stat().st_size == size:
+                    src_sample = compute_sample_digest(item["src"], size)
+                    dst_sample = compute_sample_digest(target, size)
+                    if src_sample is None or dst_sample is None or src_sample != dst_sample:
+                        errors.append(f"{name}: 目标文件同名同大小但首尾指纹不一致，已跳过")
+                        continue
                     skipped += 1
                     state["imported"][fp] = {
                         "at": datetime.datetime.now().isoformat(timespec="seconds"),
+                        "size": size,
+                        "sample": src_sample,
                         "rel": f"{day_dir.name}/{name}",
                     }
                     save_state(state_path, state)
@@ -490,10 +615,17 @@ def copy_group_finder(
         target = day_dir / name
         try:
             if target.is_file() and target.stat().st_size == size:
+                src_sample = compute_sample_digest(item["src"], size)
+                dst_sample = compute_sample_digest(target, size)
+                if src_sample is None or dst_sample is None or src_sample != dst_sample:
+                    errors.append(f"{name}: 首尾指纹校验不一致，未写入同步记录")
+                    continue
                 copied += 1
                 copied_bytes += size
                 state["imported"][fp] = {
                     "at": datetime.datetime.now().isoformat(timespec="seconds"),
+                    "size": size,
+                    "sample": src_sample,
                     "rel": f"{day_dir.name}/{name}",
                 }
         except OSError:
@@ -507,11 +639,13 @@ def copy_group_finder(
 def cmd_status(volume: Path, dest_raw: str | None, state_path: Path) -> dict[str, Any]:
     dest = resolve_dest(dest_raw)
     state = load_state(state_path)
+    syncing = is_sync_locked(state_path)
     dcim = volume / "DCIM"
     mounted = volume.is_dir() and dcim.is_dir()
     if not mounted:
         return {
             "mounted": False,
+            "syncing": syncing,
             "volume": str(volume),
             "dest": display_dest(dest_raw),
             "totalCount": 0,
@@ -524,9 +658,10 @@ def cmd_status(volume: Path, dest_raw: str | None, state_path: Path) -> dict[str
             "lastSync": state.get("lastSync"),
         }
     pending, skipped = scan_media(volume, dest, state)
-    cleanable, cleanable_bytes = scan_cleanable(volume, dest, state)
+    cleanable, cleanable_bytes, _ = scan_cleanable(volume, dest, state, verify_sample=False)
     return {
         "mounted": True,
+        "syncing": syncing,
         "volume": str(volume),
         "dest": display_dest(dest_raw),
         "totalCount": len(pending) + skipped,
@@ -540,7 +675,12 @@ def cmd_status(volume: Path, dest_raw: str | None, state_path: Path) -> dict[str
     }
 
 
-def cmd_clean(volume: Path, dest_raw: str | None, state_path: Path) -> dict[str, Any]:
+def cmd_clean(
+    volume: Path,
+    dest_raw: str | None,
+    state_path: Path,
+    clear_trash: bool = False,
+) -> dict[str, Any]:
     dest = resolve_dest(dest_raw)
     state = load_state(state_path)
     dcim = volume / "DCIM"
@@ -561,44 +701,61 @@ def cmd_clean(volume: Path, dest_raw: str | None, state_path: Path) -> dict[str,
             "lastSync": state.get("lastSync"),
         }
 
-    cleanable, _ = scan_cleanable(volume, dest, state)
-    deleted_media = 0
-    deleted_sidecars = 0
-    freed_bytes = 0
-    errors: list[str] = []
+    with acquire_sync_lock(state_path) as locked:
+        if not locked:
+            return {
+                "ok": False,
+                "mounted": True,
+                "syncing": True,
+                "dest": display_dest(dest_raw),
+                "error": "正在同步中，已中止清理，请稍候再试",
+                "lastSync": state.get("lastSync"),
+            }
 
-    for item in cleanable:
-        src: Path = item["src"]
-        size: int = item["size"]
-        try:
-            if safe_unlink_within(src, dcim):
-                deleted_media += 1
-                freed_bytes += size
-                for sc in item["sidecars"]:
-                    try:
-                        sc_size = sc.stat().st_size if sc.is_file() else 0
-                        if safe_unlink_within(sc, dcim):
-                            deleted_sidecars += 1
-                            freed_bytes += sc_size
-                    except OSError as exc:
-                        errors.append(f"{sc.name}: {exc}")
-        except OSError as exc:
-            errors.append(f"{item['name']}: {exc}")
+        cleanable, _, verify_failures = scan_cleanable(volume, dest, state, verify_sample=True)
+        deleted_media = 0
+        deleted_sidecars = 0
+        freed_bytes = 0
+        errors: list[str] = []
 
-    trashes_freed = clear_volume_trashes(volume)
-    freed_bytes += trashes_freed
+        for item in cleanable:
+            src: Path = item["src"]
+            size: int = item["size"]
+            try:
+                if safe_unlink_within(src, dcim):
+                    deleted_media += 1
+                    freed_bytes += size
+                    for sc in item["sidecars"]:
+                        try:
+                            sc_size = sc.stat().st_size if sc.is_file() else 0
+                            if safe_unlink_within(sc, dcim):
+                                deleted_sidecars += 1
+                                freed_bytes += sc_size
+                        except OSError as exc:
+                            errors.append(f"{sc.name}: {exc}")
+            except OSError as exc:
+                errors.append(f"{item['name']}: {exc}")
+
+        trashes_freed = clear_volume_trashes(volume) if clear_trash else 0
+        freed_bytes += trashes_freed
 
     status_after = cmd_status(volume, dest_raw, state_path)
     status_after.update({
-        "ok": len(errors) == 0,
+        "ok": len(errors) == 0 and len(verify_failures) == 0,
         "cleaned": True,
         "deletedMedia": deleted_media,
         "deletedSidecars": deleted_sidecars,
+        "skippedVerify": len(verify_failures),
         "trashesFreedBytes": trashes_freed,
         "freedBytes": freed_bytes,
     })
+    messages: list[str] = []
+    if verify_failures:
+        messages.append(f"已跳过 {len(verify_failures)} 个未通过首尾指纹校验的文件，卡内原片已保留")
     if errors:
-        status_after["error"] = "部分文件清理失败：" + "；".join(errors[:2])
+        messages.append("部分文件清理失败：" + "；".join(errors[:2]))
+    if messages:
+        status_after["error"] = "；".join(messages)
     return status_after
 
 
@@ -614,6 +771,7 @@ def cmd_prefs(
     set_sync: int | None,
     set_dest: str | None,
     set_auto_eject: int | None,
+    set_auto_copy: int | None,
 ) -> dict[str, Any]:
     patch_parts: list[str] = []
     if set_sync is not None:
@@ -624,6 +782,8 @@ def cmd_prefs(
         patch_parts.append(f'pocketDest="{escaped}"')
     if set_auto_eject is not None:
         patch_parts.append(f"pocketAutoEject={set_auto_eject}")
+    if set_auto_copy is not None:
+        patch_parts.append(f"pocketAutoCopy={'true' if set_auto_copy else 'false'}")
 
     ok = True
     error: str | None = None
@@ -644,6 +804,7 @@ def cmd_prefs(
         "pocketSync": prefs["pocketSync"],
         "pocketDest": display_dest(prefs["pocketDest"]),
         "pocketAutoEject": prefs["pocketAutoEject"],
+        "pocketAutoCopy": prefs["pocketAutoCopy"],
         "importedCount": len(state.get("imported", {})),
         "lastSync": state.get("lastSync"),
     }
@@ -675,56 +836,70 @@ def cmd_sync(volume: Path, dest_raw: str | None, state_path: Path, via: str) -> 
             "lastSync": state.get("lastSync"),
         }
 
-    pending, skipped = scan_media(volume, dest, state)
-    planned_dirs = plan_day_dirs(dest, pending)
-    grouped: dict[str, list[dict[str, Any]]] = {}
-    for item in pending:
-        grouped.setdefault(item["date"], []).append(item)
+    with acquire_sync_lock(state_path) as locked:
+        if not locked:
+            return {
+                "ok": False,
+                "busy": "sync",
+                "syncing": True,
+                "mounted": True,
+                "dest": display_dest(dest_raw),
+                "error": "正在同步中，请稍候",
+                "importedCount": len(state.get("imported", {})),
+                "lastSync": state.get("lastSync"),
+            }
 
-    copied = 0
-    copied_bytes = 0
-    errors: list[str] = []
-    canceled = False
+        pending, skipped = scan_media(volume, dest, state)
+        planned_dirs = plan_day_dirs(dest, pending)
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for item in pending:
+            grouped.setdefault(item["date"], []).append(item)
 
-    opened_finder = False
-    for date_str in sorted(grouped.keys()):
-        day_dir = planned_dirs[date_str]
-        if via == "finder":
-            c, b, s, errs, was_canceled = copy_group_finder(
-                dest, not opened_finder, day_dir, grouped[date_str], state, state_path
-            )
-            opened_finder = True
-            copied += c
-            copied_bytes += b
-            skipped += s
-            errors.extend(errs)
-            if was_canceled:
-                canceled = True
-                break
-        else:
-            c, b, s, errs = copy_group_direct(day_dir, grouped[date_str], state, state_path)
-            copied += c
-            copied_bytes += b
-            skipped += s
-            errors.extend(errs)
+        copied = 0
+        copied_bytes = 0
+        errors: list[str] = []
+        canceled = False
 
-    last_sync = {
-        "at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
-        "copied": copied,
-        "skipped": skipped,
-        "bytes": copied_bytes,
-        "dest": display_dest(dest_raw),
-    }
-    if (not errors and not canceled) or copied > 0:
-        state["lastSync"] = last_sync
-        save_state(state_path, state)
+        opened_finder = False
+        for date_str in sorted(grouped.keys()):
+            day_dir = planned_dirs[date_str]
+            if via == "finder":
+                c, b, s, errs, was_canceled = copy_group_finder(
+                    dest, not opened_finder, day_dir, grouped[date_str], state, state_path
+                )
+                opened_finder = True
+                copied += c
+                copied_bytes += b
+                skipped += s
+                errors.extend(errs)
+                if was_canceled:
+                    canceled = True
+                    break
+            else:
+                c, b, s, errs = copy_group_direct(day_dir, grouped[date_str], state, state_path)
+                copied += c
+                copied_bytes += b
+                skipped += s
+                errors.extend(errs)
+
+        last_sync = {
+            "at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "copied": copied,
+            "skipped": skipped,
+            "bytes": copied_bytes,
+            "dest": display_dest(dest_raw),
+        }
+        if (not errors and not canceled) or copied > 0:
+            state["lastSync"] = last_sync
+            save_state(state_path, state)
 
     remaining_pending, remaining_skipped = scan_media(volume, dest, state)
-    cleanable, cleanable_bytes = scan_cleanable(volume, dest, state)
+    cleanable, cleanable_bytes, _ = scan_cleanable(volume, dest, state, verify_sample=False)
     result: dict[str, Any] = {
         "ok": len(errors) == 0 and not canceled,
         "canceled": canceled,
         "mounted": True,
+        "syncing": False,
         "volume": str(volume),
         "dest": display_dest(dest_raw),
         "copied": copied,
@@ -751,9 +926,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--dest", default="auto")
     parser.add_argument("--state", required=True)
     parser.add_argument("--via", choices=("finder", "direct"), default="finder")
+    parser.add_argument("--clear-trash", action="store_true")
     parser.add_argument("--set-sync", type=int, choices=(0, 1), default=None)
     parser.add_argument("--set-dest", default=None)
     parser.add_argument("--set-auto-eject", type=int, choices=(0, 1, 30, 60, 180, 300), default=None)
+    parser.add_argument("--set-auto-copy", type=int, choices=(0, 1), default=None)
     args = parser.parse_args(argv)
 
     volume = Path(args.volume)
@@ -763,9 +940,9 @@ def main(argv: list[str]) -> int:
     elif args.action == "reset":
         payload = cmd_reset(volume, args.dest, state_path)
     elif args.action == "clean":
-        payload = cmd_clean(volume, args.dest, state_path)
+        payload = cmd_clean(volume, args.dest, state_path, clear_trash=args.clear_trash)
     elif args.action == "prefs":
-        payload = cmd_prefs(state_path, args.set_sync, args.set_dest, args.set_auto_eject)
+        payload = cmd_prefs(state_path, args.set_sync, args.set_dest, args.set_auto_eject, args.set_auto_copy)
     else:
         payload = cmd_sync(volume, args.dest, state_path, args.via)
     print(json.dumps(payload, ensure_ascii=False))

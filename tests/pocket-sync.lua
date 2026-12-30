@@ -87,6 +87,96 @@ ctrl.setEnabled(false)
 assert(not ctrl.watching() and watcherStopped == 1)
 ctrl.stop()
 
+-- 2b. Decoupling: pocketSync=false must NOT disable auto-copy, auto-copy MUST use Finder and obey pocketAutoEject
+do
+    local calls = {}
+    local notices2 = 0
+    local ejectCalls = 0
+    local syncCbResult
+    local pending = {}
+    local function flush()
+        while #pending > 0 do
+            local fn = table.remove(pending, 1)
+            fn()
+        end
+    end
+    local fakeHs2 = {
+        fs = {
+            volume = {
+                didMount = "didMount",
+                didUnmount = "didUnmount",
+                new = function() return {start = function() end, stop = function() end} end,
+            },
+            attributes = function(path)
+                if path == "/Volumes/Pocket4" then return "directory" end
+                return nil
+            end,
+        },
+        notify = {
+            activationTypes = {actionButtonClicked = 2, contentsClicked = 1},
+            new = function()
+                return {send = function() notices2 = notices2 + 1 end, withdraw = function() end}
+            end,
+        },
+        timer = {doAfter = function() return {stop = function() end} end},
+        json = {
+            decode = function(s)
+                if s == "STATUS_PENDING" then return {ok = true, mounted = true, pendingCount = 2, pendingBytes = 1024} end
+                if s == "SYNC_DONE" then return syncCbResult end
+                return nil
+            end,
+        },
+        task = {
+            new = function(bin, cb, args)
+                table.insert(calls, {bin = bin, args = args})
+                return {
+                    start = function()
+                        if bin == "/usr/sbin/diskutil" then
+                            ejectCalls = ejectCalls + 1
+                            table.insert(pending, function() if cb then cb(0) end end)
+                        elseif args[3] == "status" then
+                            table.insert(pending, function() if cb then cb(0, "STATUS_PENDING") end end)
+                        elseif args[3] == "sync" then
+                            table.insert(pending, function() if cb then cb(0, "SYNC_DONE") end end)
+                        end
+                        return true
+                    end,
+                }
+            end,
+        },
+    }
+
+    local cfg2 = {pocketSync = false, pocketDest = "", pocketAutoCopy = true, pocketAutoEject = 0}
+    local ctrl2 = mod.start(fakeHs2, root, cfg2)
+    assert(ctrl2.watching(), "watcher must stay active when pocketSync is false")
+    syncCbResult = {ok = true, mounted = true, copied = 2, copiedBytes = 1024, pendingCount = 0}
+    ctrl2._handleVolume("didMount", {path = "/Volumes/Pocket4"})
+    flush()
+    assert(#calls == 2, "expected status then sync, got " .. #calls)
+    local hasFinderVia = false
+    for i, a in ipairs(calls[2].args) do
+        if a == "--via" and calls[2].args[i + 1] == "finder" then hasFinderVia = true end
+    end
+    assert(hasFinderVia, "auto-copy must run via finder so Finder window and progress bar appear")
+    assert(ejectCalls == 0, "auto-copy must obey pocketAutoEject=0 and not force eject")
+
+    -- Immediate eject (pocketAutoEject=1) ejects right away without timer
+    calls, ejectCalls = {}, 0
+    cfg2.pocketAutoEject = 1
+    ctrl2._handleVolume("didMount", {path = "/Volumes/Pocket4"})
+    flush()
+    assert(ejectCalls == 1, "pocketAutoEject=1 must eject immediately after sync completes")
+
+    -- When both pocketAutoCopy and pocketSync are false, mount refreshes status without alert or sync
+    calls, notices2 = {}, 0
+    cfg2.pocketAutoCopy = false
+    ctrl2._handleVolume("didMount", {path = "/Volumes/Pocket4"})
+    flush()
+    assert(#calls == 1 and calls[1].args[3] == "status", "expected status-only probe")
+    assert(notices2 == 0, "must not send mount alert when pocketSync is false")
+    ctrl2.stop()
+end
+
 -- 3. End-to-end Python sync.py test (YYYY-MM-DD_N numbering, original filenames, incremental reuse & reset)
 local tmp = string.format("/tmp/hs-pocket-test-%d", os.time())
 local cmd = string.format([[
@@ -107,14 +197,33 @@ rm -f %q/dest/2026-12-29_1/DJI_20261229090000_0001_D.MP4
 # Add a second file on existing date 2026-12-30 and a new file on new date 2026-12-31
 printf 'video-day2-b' > %q/vol/DCIM/DJI_002/DJI_20261230201500_0003_D.MP4
 printf 'video-day3' > %q/vol/DCIM/DJI_002/DJI_20261231080000_0004_D.MP4
-# Test safe card cleanup BEFORE reset: deletes ONLY verified synced files + sidecars + .Trashes, never touches dest or MISC
+# Test safe card cleanup BEFORE reset:
+# - deletes ONLY verified synced files + sidecars
+# - preserves .Trashes (never silently wipes unsynced trashed files)
+# - skips files whose Mac copy has same size but tampered head/tail 64 KB
 mkdir -p %q/vol/MISC %q/vol/.Trashes/501
 printf 'misc-keep' > %q/vol/MISC/keep.txt
 printf 'old-trash' > %q/vol/.Trashes/501/stale.mp4
 /opt/homebrew/bin/python3 -B %q/tools/pocket/sync.py sync --via direct --volume %q/vol --dest %q/dest --state %q/state.json > %q/y2.json
 # Delete day3 from Mac dest so it must NOT be deleted from card
 rm -f %q/dest/2026-12-31_3/DJI_20261231080000_0004_D.MP4
-/opt/homebrew/bin/python3 -B %q/tools/pocket/sync.py clean --volume %q/vol --dest %q/dest --state %q/state.json > %q/c1.json
+# Corrupt day2-a on Mac with identical byte length (must be caught by 64 KB sample digest and KEPT on card!)
+printf 'CORRUPTED!' > %q/dest/2026-12-30_2/DJI_20261230101500_0002_D.JPG
+# Test concurrent lock blocks clean
+/opt/homebrew/bin/python3 -B -c '
+import fcntl, json, pathlib, subprocess, sys
+tmp = pathlib.Path(%q)
+lock_path = tmp / "state.json.lock"
+with lock_path.open("w") as lf:
+    fcntl.flock(lf.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    p = subprocess.run([sys.executable, "-B", %q + "/tools/pocket/sync.py", "clean", "--volume", str(tmp / "vol"), "--dest", str(tmp / "dest"), "--state", str(tmp / "state.json")], capture_output=True, text=True)
+    res = json.loads(p.stdout)
+    assert res["ok"] is False and res.get("syncing") is True, res
+    p2 = subprocess.run([sys.executable, "-B", %q + "/tools/pocket/sync.py", "status", "--volume", str(tmp / "vol"), "--dest", str(tmp / "dest"), "--state", str(tmp / "state.json")], capture_output=True, text=True)
+    res2 = json.loads(p2.stdout)
+    assert res2.get("syncing") is True, res2
+'
+/opt/homebrew/bin/python3 -B %q/tools/pocket/sync.py clean --volume %q/vol --dest %q/dest --state %q/state.json > %q/c1.json || true
 /opt/homebrew/bin/python3 -B %q/tools/pocket/sync.py reset --volume %q/vol --dest %q/dest --state %q/state.json > %q/r1.json
 
 /opt/homebrew/bin/python3 -B -c '
@@ -134,19 +243,21 @@ assert not (tmp / "dest/2026-12-29_1/DJI_20261229090000_0001_D.SRT").exists()
 assert y2["ok"] and y2["copied"] == 2 and y2["folders"] == ["2026-12-30_2", "2026-12-31_3"], y2
 assert (tmp / "dest/2026-12-30_2/DJI_20261230201500_0003_D.MP4").is_file()
 assert not (tmp / "dest/2026-12-29_1/DJI_20261229090000_0001_D.MP4").exists()
-# Only the 2 day2 files are BOTH in ledger AND still on Mac dest -> deleted from card; day1 & day3 (missing on Mac) MUST stay on card
-assert c1["ok"] and c1["cleaned"] and c1["deletedMedia"] == 2 and c1["trashesFreedBytes"] == len("old-trash"), c1
+# Only day2-b passes ledger + exact size + 64 KB sample digest -> deleted from card!
+# day1 & day3 (missing on Mac) AND day2-a (same size, corrupted content) MUST stay on card!
+assert c1["cleaned"] and c1["deletedMedia"] == 1 and c1["skippedVerify"] == 1 and c1["trashesFreedBytes"] == 0, c1
+assert c1["ok"] is False and "首尾指纹" in c1["error"], c1
 assert (tmp / "vol/DCIM/DJI_001/DJI_20261229090000_0001_D.MP4").is_file()
 assert (tmp / "vol/DCIM/DJI_002/DJI_20261231080000_0004_D.MP4").is_file()
-assert not (tmp / "vol/DCIM/DJI_002/DJI_20261230101500_0002_D.JPG").exists()
+assert (tmp / "vol/DCIM/DJI_002/DJI_20261230101500_0002_D.JPG").is_file()
 assert not (tmp / "vol/DCIM/DJI_002/DJI_20261230201500_0003_D.MP4").exists()
 assert (tmp / "vol/MISC/keep.txt").is_file()
 assert (tmp / "vol/DCIM/DJI_001").is_dir()
-assert (tmp / "dest/2026-12-30_2/DJI_20261230101500_0002_D.JPG").is_file()
 assert (tmp / "dest/2026-12-30_2/DJI_20261230201500_0003_D.MP4").is_file()
-assert not (tmp / "vol/.Trashes/501/stale.mp4").exists()
-# After reset, remaining 2 files on card (day1 & day3) become pending
-assert r1["reset"] is True and r1["importedCount"] == 0 and r1["pendingCount"] == 2, r1
+# .Trashes MUST remain intact unless explicitly requested
+assert (tmp / "vol/.Trashes/501/stale.mp4").is_file()
+# After reset, 3 files remain on card (day1 & day3 pending; day2-a matches dest size in fast scan_media)
+assert r1["reset"] is True and r1["importedCount"] == 0 and r1["totalCount"] == 3 and r1["pendingCount"] == 2 and r1["skippedCount"] == 1, r1
 '
 rm -rf %q
 ]], tmp, tmp, tmp, tmp, tmp, tmp, tmp, tmp, tmp,
@@ -156,6 +267,8 @@ rm -rf %q
     tmp, tmp, tmp, tmp,
     root, tmp, tmp, tmp, tmp,
     tmp,
+    tmp,
+    tmp, root, root,
     root, tmp, tmp, tmp, tmp,
     root, tmp, tmp, tmp, tmp,
     tmp, tmp)
