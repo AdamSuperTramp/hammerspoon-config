@@ -94,7 +94,7 @@ if prefs then
         if mini or type(patch) ~= "table" then return false end
         local nextValues = {}
         for k, val in pairs(prefs.values) do nextValues[k] = val end
-        for _, k in ipairs({"pocketSync", "pocketDest", "pocketAutoEject", "pocketAutoCopy"}) do
+        for _, k in ipairs({"pocketSync", "pocketDest", "pocketAutoEject", "pocketAutoCopy", "pocketAutoDelete"}) do
             if patch[k] ~= nil then nextValues[k] = patch[k] end
         end
         local ok, saved = pcall(prefs.apply, nextValues, update)

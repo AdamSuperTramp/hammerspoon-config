@@ -18,6 +18,7 @@ import os
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -25,8 +26,10 @@ from pathlib import Path
 from typing import Any, Iterator
 
 ALLOWED_EXTENSIONS = {".mp4", ".mov", ".jpg", ".jpeg", ".dng"}
+VIDEO_EXTENSIONS = {".mp4", ".mov"}
 SIDECAR_EXTENSIONS = {".lrf", ".srt"}
 SAMPLE_BYTES = 64 * 1024
+SAMPLE_VERSION = "v2:"
 DEFAULT_VOLUME = "/Volumes/Pocket4"
 DEFAULT_DEST = "~/Movies/Pocket"
 DJI_DATE_RE = re.compile(r"DJI_(\d{4})(\d{2})(\d{2})\d{6}", re.IGNORECASE)
@@ -59,6 +62,7 @@ def read_hs_prefs() -> dict[str, Any]:
         "pocketDest": DEFAULT_DEST,
         "pocketAutoEject": 60,
         "pocketAutoCopy": False,
+        "pocketAutoDelete": False,
     }
     try:
         with HS_PLIST.open("rb") as fh:
@@ -75,6 +79,8 @@ def read_hs_prefs() -> dict[str, Any]:
                 result["pocketAutoEject"] = eject
             if isinstance(prefs.get("pocketAutoCopy"), bool):
                 result["pocketAutoCopy"] = prefs["pocketAutoCopy"]
+            if isinstance(prefs.get("pocketAutoDelete"), bool):
+                result["pocketAutoDelete"] = prefs["pocketAutoDelete"]
     except (OSError, plistlib.InvalidFileException, ValueError):
         pass
     return result
@@ -122,20 +128,168 @@ def make_fingerprint(filename: str, size: int, date_str: str) -> str:
 
 
 def compute_sample_digest(path: Path, size: int) -> str | None:
-    """Compute a fast SHA-256 digest of file size + first 64 KB + last 64 KB."""
+    """Compute a fast v2 SHA-256 digest of file size + head/mid/tail 64 KB."""
     try:
         h = hashlib.sha256()
-        h.update(f"{size}|".encode("ascii"))
+        h.update(f"v2|{size}|".encode("ascii"))
         with path.open("rb") as fh:
-            if size <= SAMPLE_BYTES * 2:
+            if size <= SAMPLE_BYTES * 3:
                 h.update(fh.read())
             else:
-                h.update(fh.read(SAMPLE_BYTES))
-                fh.seek(size - SAMPLE_BYTES)
-                h.update(fh.read(SAMPLE_BYTES))
-        return h.hexdigest()[:32]
+                offsets = (0, max(0, size // 2 - SAMPLE_BYTES // 2), size - SAMPLE_BYTES)
+                for off in offsets:
+                    fh.seek(off)
+                    h.update(fh.read(SAMPLE_BYTES))
+        return SAMPLE_VERSION + h.hexdigest()[:32]
     except OSError:
         return None
+
+
+def _read_box_header(fh: Any, pos: int, end: int) -> tuple[int, bytes, int] | None:
+    if pos + 8 > end:
+        return None
+    fh.seek(pos)
+    hdr = fh.read(8)
+    if len(hdr) < 8:
+        return None
+    bsize, btype = struct.unpack(">I4s", hdr)
+    hsize = 8
+    if bsize == 1:
+        ext = fh.read(8)
+        if len(ext) < 8:
+            return None
+        bsize = struct.unpack(">Q", ext)[0]
+        hsize = 16
+    elif bsize == 0:
+        bsize = end - pos
+    if bsize < hsize or pos + bsize > end:
+        return None
+    return bsize, btype, hsize
+
+
+def _inspect_mp4_boxes(path: Path, size: int) -> bool:
+    """Pure-Python MP4/MOV box check: ftyp + mdat + moov(mvhd dur>0, vide trak) + exact EOF."""
+    if size < 16:
+        return False
+    has_ftyp = False
+    has_mdat = False
+    has_moov = False
+    has_video_track = False
+    duration = 0.0
+
+    def walk_trak(fh: Any, start: int, end: int) -> bool:
+        pos = start
+        while pos < end:
+            box = _read_box_header(fh, pos, end)
+            if box is None:
+                return False
+            bsize, btype, hsize = box
+            if btype == b"mdia":
+                mpos = pos + hsize
+                mend = pos + bsize
+                while mpos < mend:
+                    mbox = _read_box_header(fh, mpos, mend)
+                    if mbox is None:
+                        return False
+                    msize, mtype, mhsize = mbox
+                    if mtype == b"hdlr" and msize >= mhsize + 12:
+                        fh.seek(mpos + mhsize + 8)
+                        if fh.read(4) == b"vide":
+                            return True
+                    mpos += msize
+            pos += bsize
+        return False
+
+    try:
+        with path.open("rb") as fh:
+            pos = 0
+            while pos < size:
+                box = _read_box_header(fh, pos, size)
+                if box is None:
+                    return False
+                bsize, btype, hsize = box
+                if btype == b"ftyp":
+                    has_ftyp = True
+                elif btype == b"mdat":
+                    has_mdat = True
+                elif btype == b"moov":
+                    has_moov = True
+                    mpos = pos + hsize
+                    mend = pos + bsize
+                    while mpos < mend:
+                        mbox = _read_box_header(fh, mpos, mend)
+                        if mbox is None:
+                            return False
+                        msize, mtype, mhsize = mbox
+                        if mtype == b"mvhd":
+                            fh.seek(mpos + mhsize)
+                            body = fh.read(32)
+                            if len(body) >= 20:
+                                ver = body[0]
+                                if ver == 0:
+                                    ts, dur = struct.unpack(">II", body[12:20])
+                                elif ver == 1 and len(body) >= 32:
+                                    ts, dur = struct.unpack(">IQ", body[20:32])
+                                else:
+                                    return False
+                                if ts > 0:
+                                    duration = dur / ts
+                        elif mtype == b"trak":
+                            if walk_trak(fh, mpos + mhsize, mpos + msize):
+                                has_video_track = True
+                        mpos += msize
+                pos += bsize
+            return has_ftyp and has_mdat and has_moov and has_video_track and duration > 0 and pos == size
+    except OSError:
+        return False
+
+
+def verify_video_container(path: Path, size: int) -> bool:
+    """Fast container check (~0.05 ms/file); falls back to ffprobe only on parser mismatch."""
+    if path.suffix.lower() not in VIDEO_EXTENSIONS:
+        return True
+    if _inspect_mp4_boxes(path, size):
+        return True
+    ffprobe = shutil.which("ffprobe") or "/opt/homebrew/bin/ffprobe"
+    if not os.path.isfile(ffprobe):
+        return False
+    try:
+        proc = subprocess.run(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-select_streams",
+                "v",
+                "-show_entries",
+                "format=duration:stream=codec_name",
+                "-of",
+                "compact",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if proc.returncode != 0:
+        return False
+    duration = 0.0
+    has_video = False
+    for line in (proc.stdout or "").splitlines():
+        if "codec_name=" in line:
+            codec = line.split("codec_name=", 1)[1].split("|", 1)[0].strip().lower()
+            if codec and codec != "mjpeg":
+                has_video = True
+        if "duration=" in line:
+            raw = line.split("duration=", 1)[1].split("|", 1)[0].strip()
+            try:
+                duration = float(raw)
+            except ValueError:
+                pass
+    return has_video and duration > 0
 
 
 def state_lock_path(state_path: Path) -> Path:
@@ -377,11 +531,17 @@ def scan_cleanable(
                 if src_sample is None:
                     src_sample = compute_sample_digest(src, size)
                 mac_sample = compute_sample_digest(cand, size)
+                expected_v2 = (
+                    expected_sample
+                    if isinstance(expected_sample, str) and expected_sample.startswith(SAMPLE_VERSION)
+                    else None
+                )
                 if (
                     src_sample is not None
                     and mac_sample is not None
                     and src_sample == mac_sample
-                    and (not isinstance(expected_sample, str) or not expected_sample or mac_sample == expected_sample)
+                    and (expected_v2 is None or mac_sample == expected_v2)
+                    and verify_video_container(cand, size)
                 ):
                     verified_on_mac = True
                     break
@@ -751,7 +911,7 @@ def cmd_clean(
     })
     messages: list[str] = []
     if verify_failures:
-        messages.append(f"已跳过 {len(verify_failures)} 个未通过首尾指纹校验的文件，卡内原片已保留")
+        messages.append(f"已跳过 {len(verify_failures)} 个未通过指纹或容器校验的文件，卡内原片已保留")
     if errors:
         messages.append("部分文件清理失败：" + "；".join(errors[:2]))
     if messages:
@@ -772,6 +932,7 @@ def cmd_prefs(
     set_dest: str | None,
     set_auto_eject: int | None,
     set_auto_copy: int | None,
+    set_auto_delete: int | None,
 ) -> dict[str, Any]:
     patch_parts: list[str] = []
     if set_sync is not None:
@@ -784,6 +945,8 @@ def cmd_prefs(
         patch_parts.append(f"pocketAutoEject={set_auto_eject}")
     if set_auto_copy is not None:
         patch_parts.append(f"pocketAutoCopy={'true' if set_auto_copy else 'false'}")
+    if set_auto_delete is not None:
+        patch_parts.append(f"pocketAutoDelete={'true' if set_auto_delete else 'false'}")
 
     ok = True
     error: str | None = None
@@ -805,6 +968,7 @@ def cmd_prefs(
         "pocketDest": display_dest(prefs["pocketDest"]),
         "pocketAutoEject": prefs["pocketAutoEject"],
         "pocketAutoCopy": prefs["pocketAutoCopy"],
+        "pocketAutoDelete": prefs["pocketAutoDelete"],
         "importedCount": len(state.get("imported", {})),
         "lastSync": state.get("lastSync"),
     }
@@ -931,6 +1095,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--set-dest", default=None)
     parser.add_argument("--set-auto-eject", type=int, choices=(0, 1, 30, 60, 180, 300), default=None)
     parser.add_argument("--set-auto-copy", type=int, choices=(0, 1), default=None)
+    parser.add_argument("--set-auto-delete", type=int, choices=(0, 1), default=None)
     args = parser.parse_args(argv)
 
     volume = Path(args.volume)
@@ -942,7 +1107,9 @@ def main(argv: list[str]) -> int:
     elif args.action == "clean":
         payload = cmd_clean(volume, args.dest, state_path, clear_trash=args.clear_trash)
     elif args.action == "prefs":
-        payload = cmd_prefs(state_path, args.set_sync, args.set_dest, args.set_auto_eject, args.set_auto_copy)
+        payload = cmd_prefs(
+            state_path, args.set_sync, args.set_dest, args.set_auto_eject, args.set_auto_copy, args.set_auto_delete
+        )
     else:
         payload = cmd_sync(volume, args.dest, state_path, args.via)
     print(json.dumps(payload, ensure_ascii=False))
