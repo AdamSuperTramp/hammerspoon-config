@@ -3,7 +3,7 @@
 
 Scans <volume>/DCIM/ for video and photo files (whitelist), skips low-res .LRF
 and sidecar files, preserves original filenames, organizes into
-<dest>/YYYY-MM-DD_N/ folders, supports native macOS Finder copy (progress bar)
+<dest>/YYYY-MM-DD/ folders, supports native macOS Finder copy (progress bar)
 or direct atomic copy, and records imported fingerprints in a local state file.
 """
 
@@ -622,15 +622,7 @@ def is_subpath(child: Path, parent: Path) -> bool:
 
 
 def plan_day_dirs(dest: Path, pending: list[dict[str, Any]]) -> dict[str, Path]:
-    existing_date_dirs, max_index = inspect_dest_date_dirs(dest)
-    planned: dict[str, Path] = {}
-    for date_str in sorted({item["date"] for item in pending}):
-        if date_str in existing_date_dirs:
-            planned[date_str] = existing_date_dirs[date_str]
-        else:
-            max_index += 1
-            planned[date_str] = dest / f"{date_str}_{max_index}"
-    return planned
+    return {date_str: dest / date_str for date_str in sorted({item["date"] for item in pending})}
 
 
 def copy_group_direct(

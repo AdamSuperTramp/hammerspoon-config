@@ -379,7 +379,7 @@ do
     ctrl2.stop()
 end
 
--- 3. End-to-end Python sync.py test (YYYY-MM-DD_N numbering, original filenames, incremental reuse & reset)
+-- 3. End-to-end Python sync.py test (YYYY-MM-DD folders, original filenames, incremental reuse & reset)
 local tmp = string.format("/tmp/hs-pocket-test-%d", os.time())
 local cmd = string.format([[
 set -euo pipefail
@@ -395,7 +395,9 @@ printf 'hidden' > %q/vol/DCIM/DJI_001/._DJI_20261229090000_0001_D.MP4
 /opt/homebrew/bin/python3 -B %q/tools/pocket/sync.py sync --via direct --volume %q/vol --dest %q/dest --state %q/state.json > %q/y1.json
 
 # Delete one file from dest; ledger must still skip it
-rm -f %q/dest/2026-12-29_1/DJI_20261229090000_0001_D.MP4
+rm -f %q/dest/2026-12-29/DJI_20261229090000_0001_D.MP4
+# Existing themed folder must NOT hijack new imports for the same date
+mkdir -p %q/dest/2026-12-30_主题
 # Add a valid minimal MP4 on existing date 2026-12-30, an invalid MP4 on 2026-12-30, and a new file on 2026-12-31
 /opt/homebrew/bin/python3 -B -c '
 import pathlib, struct
@@ -420,9 +422,9 @@ printf 'misc-keep' > %q/vol/MISC/keep.txt
 printf 'old-trash' > %q/vol/.Trashes/501/stale.mp4
 /opt/homebrew/bin/python3 -B %q/tools/pocket/sync.py sync --via direct --volume %q/vol --dest %q/dest --state %q/state.json > %q/y2.json
 # Delete day3 from Mac dest so it must NOT be deleted from card
-rm -f %q/dest/2026-12-31_3/DJI_20261231080000_0004_D.MP4
+rm -f %q/dest/2026-12-31/DJI_20261231080000_0004_D.MP4
 # Corrupt day2-a on Mac with identical byte length (must be caught by sample digest and KEPT on card!)
-printf 'CORRUPTED!' > %q/dest/2026-12-30_2/DJI_20261230101500_0002_D.JPG
+printf 'CORRUPTED!' > %q/dest/2026-12-30/DJI_20261230101500_0002_D.JPG
 # Test concurrent lock blocks clean
 /opt/homebrew/bin/python3 -B -c '
 import fcntl, json, pathlib, subprocess, sys
@@ -449,14 +451,15 @@ y2 = json.loads((tmp / "y2.json").read_text())
 c1 = json.loads((tmp / "c1.json").read_text())
 r1 = json.loads((tmp / "r1.json").read_text())
 assert s1["mounted"] and s1["pendingCount"] == 2, s1
-assert y1["ok"] and y1["copied"] == 2 and y1["folders"] == ["2026-12-29_1", "2026-12-30_2"], y1
-assert (tmp / "dest/2026-12-30_2/DJI_20261230101500_0002_D.JPG").is_file()
-assert not (tmp / "dest/2026-12-29_1/DJI_20261229090000_0001_D.LRF").exists()
-assert not (tmp / "dest/2026-12-29_1/DJI_20261229090000_0001_D.SRT").exists()
-# Existing 2026-12-30_2 reused, new 2026-12-31 gets _3, deleted day1 file NOT re-copied
-assert y2["ok"] and y2["copied"] == 3 and y2["folders"] == ["2026-12-30_2", "2026-12-31_3"], y2
-assert (tmp / "dest/2026-12-30_2/DJI_20261230201500_0003_D.MP4").is_file()
-assert not (tmp / "dest/2026-12-29_1/DJI_20261229090000_0001_D.MP4").exists()
+assert y1["ok"] and y1["copied"] == 2 and y1["folders"] == ["2026-12-29", "2026-12-30"], y1
+assert (tmp / "dest/2026-12-30/DJI_20261230101500_0002_D.JPG").is_file()
+assert not (tmp / "dest/2026-12-29/DJI_20261229090000_0001_D.LRF").exists()
+assert not (tmp / "dest/2026-12-29/DJI_20261229090000_0001_D.SRT").exists()
+# Existing 2026-12-30 reused (2026-12-30_主题 untouched), new 2026-12-31 gets plain date, deleted day1 NOT re-copied
+assert y2["ok"] and y2["copied"] == 3 and y2["folders"] == ["2026-12-30", "2026-12-31"], y2
+assert (tmp / "dest/2026-12-30/DJI_20261230201500_0003_D.MP4").is_file()
+assert not (tmp / "dest/2026-12-30_主题/DJI_20261230201500_0003_D.MP4").exists()
+assert not (tmp / "dest/2026-12-29/DJI_20261229090000_0001_D.MP4").exists()
 # Only day2-b (valid MP4 + sample digest) passes and is deleted!
 # day1 & day3 (missing on Mac), day2-a (corrupted content), and bad-mp4 (invalid MP4 container) MUST stay!
 assert c1["cleaned"] and c1["deletedMedia"] == 1 and c1["skippedVerify"] == 2 and c1["trashesFreedBytes"] == 0, c1
@@ -468,7 +471,7 @@ assert (tmp / "vol/DCIM/DJI_002/DJI_20261230203000_0005_D.MP4").is_file()
 assert not (tmp / "vol/DCIM/DJI_002/DJI_20261230201500_0003_D.MP4").exists()
 assert (tmp / "vol/MISC/keep.txt").is_file()
 assert (tmp / "vol/DCIM/DJI_001").is_dir()
-assert (tmp / "dest/2026-12-30_2/DJI_20261230201500_0003_D.MP4").is_file()
+assert (tmp / "dest/2026-12-30/DJI_20261230201500_0003_D.MP4").is_file()
 # .Trashes MUST remain intact unless explicitly requested
 assert (tmp / "vol/.Trashes/501/stale.mp4").is_file()
 # After reset, 4 files remain on card (day1 & day3 pending; day2-a & bad-mp4 match dest size in fast scan_media)
@@ -478,7 +481,7 @@ rm -rf %q
 ]], tmp, tmp, tmp, tmp, tmp, tmp, tmp, tmp, tmp,
     root, tmp, tmp, tmp, tmp,
     root, tmp, tmp, tmp, tmp,
-    tmp,
+    tmp, tmp,
     tmp, tmp, tmp,
     tmp, tmp, tmp, tmp,
     root, tmp, tmp, tmp, tmp,
@@ -491,4 +494,4 @@ rm -rf %q
 local out, ok = hs.execute(cmd)
 assert(ok, "python sync test failed: " .. tostring(out))
 
-return "PASS pocket sync settings, native notice, YYYY-MM-DD_N folders and reset"
+return "PASS pocket sync settings, native notice, YYYY-MM-DD folders and reset"
